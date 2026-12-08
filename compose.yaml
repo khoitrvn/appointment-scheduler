@@ -9,6 +9,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Scheduler: Host=postgres;Port=5432;Database=scheduler;Username=scheduler;Password=scheduler
+      Database__MigrateAndSeedDemoData: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire-dashboard:18889
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
     depends_on:

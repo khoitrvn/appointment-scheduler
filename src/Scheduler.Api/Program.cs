@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using NodaTime;
 using Scalar.AspNetCore;
 using Scheduler.Api.Endpoints;
 using Scheduler.Api.Observability;
+using Scheduler.Application.Booking;
 using Scheduler.Infrastructure;
+using Scheduler.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,7 +14,19 @@ builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddInfrastructure(builder.Configuration);
 
+// Composition root: use cases, the allocation strategy and the clock (domain never reads the time itself).
+builder.Services.AddSingleton<IClock>(SystemClock.Instance);
+builder.Services.AddSingleton<IAllocationPolicyProvider, AllocationPolicyProvider>();
+builder.Services.AddScoped<BookAppointmentHandler>();
+builder.Services.AddScoped<GetAppointmentHandler>();
+
 var app = builder.Build();
+
+// Demo convenience (docker compose / local): migrate and seed one dealership. Production runs migrations as a release step.
+if (app.Configuration.GetValue<bool>("Database:MigrateAndSeedDemoData"))
+{
+    await DemoData.MigrateAndSeedAsync(app.Services, app.Services.GetRequiredService<IClock>());
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -28,7 +43,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c
 
 app.MapAppointmentEndpoints();
 
-app.Run();
+await app.RunAsync();
 
 /// <summary>Exposed for WebApplicationFactory in integration tests.</summary>
 public partial class Program;

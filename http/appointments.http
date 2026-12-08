@@ -1,5 +1,5 @@
 # Client mock for the Scheduler API (VS Code REST Client / JetBrains / Visual Studio).
-# Seed ids are filled in once seed data exists.
+# Ids below are the demo data seeded by `docker compose up` (see DemoData.cs). Pick a future Monday-Saturday date.
 @baseUrl = http://localhost:8080
 @dealershipId = 00000000-0000-0000-0000-000000000001
 @apiKey = dev-api-key
@@ -14,12 +14,12 @@ X-Api-Key: {{apiKey}}
 Idempotency-Key: {{$guid}}
 
 {
-  "serviceTypeId": "00000000-0000-0000-0000-000000000000",
-  "customerId": "00000000-0000-0000-0000-000000000000",
-  "vehicleId": "00000000-0000-0000-0000-000000000000",
+  "serviceTypeId": "00000000-0000-0000-0001-000000000001",
+  "customerId": "00000000-0000-0000-0002-000000000001",
+  "vehicleId": "00000000-0000-0000-0003-000000000001",
   "desiredStartTime": "2026-12-15T09:00:00+00:00"
 }
 
-### Get an appointment
+### Get an appointment (paste the id from the Location header above)
 GET {{baseUrl}}/api/v1/dealerships/{{dealershipId}}/appointments/00000000-0000-0000-0000-000000000000
 X-Api-Key: {{apiKey}}
