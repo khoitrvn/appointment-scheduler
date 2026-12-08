@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Pure domain unit tests: no database, no HTTP, run in seconds. -->
-  <PropertyGroup>
-    <!-- Skeleton only: allow "zero tests ran" (exit code 8). Remove once the first domain test lands. -->
-    <TestingPlatformCommandLineArguments>--ignore-exit-code 8</TestingPlatformCommandLineArguments>
-  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Scheduler.Domain\Scheduler.Domain.csproj" />
     <PackageReference Include="NodaTime.Testing" />
