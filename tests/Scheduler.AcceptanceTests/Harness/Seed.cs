@@ -9,6 +9,7 @@ public sealed record ServiceType(Guid Id, string Code, TimeSpan StandardDuration
 public sealed record ServiceBay(Guid Id, string Name);
 public sealed record Technician(Guid Id, string Name);
 public sealed record Vehicle(Guid Id, Guid CustomerId, Guid DealershipId);
+public sealed record OpeningHours(string Open, string Close);
 
 /// <summary>
 /// Arranges the "Given" of a scenario by writing master data straight into the tables defined in
@@ -17,7 +18,7 @@ public sealed record Vehicle(Guid Id, Guid CustomerId, Guid DealershipId);
 /// </summary>
 public sealed class Seed(string connectionString)
 {
-    public async Task<Dealership> DealershipAsync(OpeningHours hours, string timezone = Workshop.London, string name = "Dealership")
+    public async Task<Dealership> DealershipAsync(OpeningHours hours, string timezone = "Europe/London", string name = "Dealership")
     {
         var window = new[] { hours.Open, hours.Close };
         var openingHours = JsonSerializer.Serialize(new Dictionary<string, string[]?>

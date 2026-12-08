@@ -33,7 +33,7 @@ jobs:
           dotnet test --project tests/Scheduler.Domain.Tests --no-build -c Release
           dotnet test --project tests/Scheduler.IntegrationTests --no-build -c Release
 
-      # Acceptance tests (S-1..S-16) define "done" and are red until the feature is built.
+      # Acceptance scenarios (Gherkin, S-1..S-16) define "done" and are red until the feature is built.
       # Reported but not blocking for now. A human removes continue-on-error once all are green.
       - name: Acceptance tests (S-1..S-16, not yet blocking)
         continue-on-error: true

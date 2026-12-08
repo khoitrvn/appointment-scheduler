@@ -6,13 +6,12 @@ using Npgsql;
 using Scheduler.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 
-[assembly: AssemblyFixture(typeof(Scheduler.AcceptanceTests.Harness.SchedulerHost))]
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
 
 namespace Scheduler.AcceptanceTests.Harness;
 
 /// <summary>
-/// One PostgreSQL container and one API host for the whole test run.
+/// One PostgreSQL container and one API host for the whole test run (started in <see cref="Hooks"/>).
 /// Tests run one at a time; the database is wiped before each test (see <see cref="ResetDatabaseAsync"/>).
 /// </summary>
 public sealed class SchedulerHost : WebApplicationFactory<Program>, IAsyncLifetime

@@ -32,8 +32,8 @@ The design lives in `docs/design/system-design.md` (scope, assumptions, data mod
 
 ## Working agreement
 - One scenario or layer per change. Plan first, wait for approval, then code.
-- `tests/Scheduler.AcceptanceTests/Scenarios/` is human-approved and locked: never edit, skip or delete those tests. If one looks wrong, stop and say why.
-- `tests/Scheduler.AcceptanceTests/Harness/` (seed SQL, HTTP client) may change when the schema or auth changes, but must not change what a scenario asserts. Call out any harness change in your summary.
+- `tests/Scheduler.AcceptanceTests/Features/*.feature` (plain-language Gherkin, run by Reqnroll) are human-approved and locked: never edit, skip or delete them. If one looks wrong, stop and say why.
+- `StepDefinitions/` and `Harness/` (seed SQL, HTTP client) may change when the schema or auth changes, but must not weaken what a step checks. Call out any change there in your summary.
 - A feature is done when its acceptance test is green. Add focused domain unit tests (`Scheduler.Domain.Tests`) named after scenario ids as you build the domain.
 - Report evidence: the command you ran and its output, not "all tests pass".
 - Update `docs/progress.md` when a scenario turns green.

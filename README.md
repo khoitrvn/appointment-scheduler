@@ -24,6 +24,9 @@ dotnet test --solution Scheduler.slnx          # architecture + domain + integra
 ./scripts/verify-fast.sh                        # fast gate without Docker
 ```
 
+## Acceptance scenarios
+The behaviour is specified in plain language, readable by non-developers, in [tests/Scheduler.AcceptanceTests/Features](tests/Scheduler.AcceptanceTests/Features/README.md). Each scenario runs as an automated test against the real API and PostgreSQL.
+
 ## Repository layout
 ```
 src/Scheduler.Domain          pure domain model (no framework dependencies)
