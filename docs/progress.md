@@ -10,6 +10,7 @@ Definition of done per scenario: its plain-language scenario in `tests/Scheduler
 - [x] Acceptance scenarios S-1..S-16 in plain-language Gherkin
 - [x] Schema + EF Core migration (EXCLUDE constraints on bay / technician / vehicle as DB safety net) + demo seed (Development, `Database:MigrateAndSeedDemoData`)
 - [x] Domain, Application, Infrastructure, API implemented; all 35 acceptance scenarios green
+- [x] Observability: spans BookAppointment / AcquireScheduleLock / LoadSchedulingContext / EvaluateAvailability / PersistAppointment; metrics scheduler.bookings, scheduler.booking.duration, scheduler.lock.wait, scheduler.idempotency.replays; one structured log per booking, warning on lock wait > 100 ms
 - [x] API key authentication (X-Api-Key, keys from config, 401). Any valid key is trusted; restricting keys per Dealership is a security extension
 
 ## Scenarios

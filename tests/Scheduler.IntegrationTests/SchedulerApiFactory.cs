@@ -10,6 +10,8 @@ namespace Scheduler.IntegrationTests;
 /// </summary>
 public sealed class SchedulerApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    public const string ApiKey = "integration-test-key";
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18-alpine").Build();
 
     public async ValueTask InitializeAsync() => await _postgres.StartAsync();
@@ -18,6 +20,8 @@ public sealed class SchedulerApiFactory : WebApplicationFactory<Program>, IAsync
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Scheduler", _postgres.GetConnectionString());
+        builder.UseSetting("Auth:ApiKeys:0", ApiKey);
+        builder.UseSetting("Database:MigrateAndSeedDemoData", "true");
     }
 
     public override async ValueTask DisposeAsync()

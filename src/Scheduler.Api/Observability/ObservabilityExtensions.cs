@@ -4,13 +4,14 @@ using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Scheduler.Application.Telemetry;
 
 namespace Scheduler.Api.Observability;
 
 /// <summary>
 /// OpenTelemetry for all three signals (traces, metrics, logs), exported over OTLP.
 /// Exporting is on only when the standard OTEL_EXPORTER_OTLP_ENDPOINT variable is set.
-/// Business metrics (booking outcome, lock wait) come in the observability step (design document, section 5).
+/// Business spans and metrics come from <see cref="SchedulerTelemetry"/> (docs/design/system-design.md, section 5).
 /// </summary>
 internal static class ObservabilityExtensions
 {
@@ -29,9 +30,11 @@ internal static class ObservabilityExtensions
         var otel = builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(ServiceName))
             .WithTracing(tracing => tracing
+                .AddSource(SchedulerTelemetry.Name)
                 .AddAspNetCoreInstrumentation()
                 .AddNpgsql())
             .WithMetrics(metrics => metrics
+                .AddMeter(SchedulerTelemetry.Name)
                 .AddAspNetCoreInstrumentation()
                 .AddMeter("System.Runtime"));
 

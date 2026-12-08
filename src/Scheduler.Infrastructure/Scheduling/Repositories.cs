@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Scheduler.Application.Telemetry;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -32,19 +35,36 @@ internal sealed class UnitOfWorkFactory(SchedulerDbContext db) : IUnitOfWorkFact
 }
 
 /// <summary>Pessimistic lock on the dealership row: the only raw SQL in the service.</summary>
-internal sealed class DealershipLock(SchedulerDbContext db) : IDealershipLock
+internal sealed partial class DealershipLock(SchedulerDbContext db, ILogger<DealershipLock> logger) : IDealershipLock
 {
+    /// <summary>Above this, contention inside one Dealership exceeds the design assumption (05-observability alert).</summary>
+    private static readonly TimeSpan SlowWait = TimeSpan.FromMilliseconds(100);
+
     public async Task<DealershipSettings?> AcquireAsync(Guid dealershipId, CancellationToken cancellationToken)
     {
+        using var activity = SchedulerTelemetry.ActivitySource.StartActivity("AcquireScheduleLock");
+        activity?.SetTag("dealership.id", dealershipId);
+        var started = Stopwatch.GetTimestamp();
+
         var rows = await db.Dealerships
             .FromSql($"SELECT * FROM dealership WHERE id = {dealershipId} FOR UPDATE")
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
+        var waited = Stopwatch.GetElapsedTime(started);
+        SchedulerTelemetry.LockWait.Record(waited.TotalMilliseconds);
+        if (waited > SlowWait)
+        {
+            LogSlowLock(logger, dealershipId, waited.TotalMilliseconds);
+        }
+
         return rows.SingleOrDefault() is { } row
             ? new DealershipSettings(row.Id, DateTimeZoneProviders.Tzdb[row.Timezone], OpeningHoursJson.Parse(row.OpeningHours), row.AllocationPolicy)
             : null;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Waited {LockWaitMs} ms for the lock of dealership {DealershipId}")]
+    private static partial void LogSlowLock(ILogger logger, Guid dealershipId, double lockWaitMs);
 }
 
 internal sealed class ReferenceDataReader(SchedulerDbContext db) : IReferenceDataReader
