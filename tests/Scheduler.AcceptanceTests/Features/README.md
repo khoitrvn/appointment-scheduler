@@ -21,6 +21,6 @@ A **request key** (`Idempotency-Key` header) is a unique id the booking app atta
 
 Other answers: "not found" = 404, "invalid request" = 400, "not authenticated" = 401 (missing or unknown API key).
 
-## Not specified yet (enhancements)
+## Security assumption
 
-- **Authorization:** an API key is not yet tied to a dealership, so a caller can reach any dealership's appointments. Planned: key per dealership, 403 when the dealership in the URL is not the key's, and "a dealership cannot see another dealership's appointments".
+Callers are authenticated with an API key, and any caller with a valid key is trusted. Restricting a key to the dealership it belongs to (403 otherwise) is a security extension, outside the brief, so there are no scenarios for it.

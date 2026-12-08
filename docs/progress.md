@@ -9,7 +9,7 @@ Definition of done per scenario: its plain-language scenario in `tests/Scheduler
 - [x] CI: build, OpenAPI drift check, all tests (incl. Testcontainers)
 - [x] Acceptance scenarios S-1..S-16 in plain-language Gherkin (red until implemented)
 - [ ] Schema + migrations + seed data
-- [x] API key authentication (X-Api-Key, keys from config, 401). Authorization per Dealership: enhancement, not specified yet
+- [x] API key authentication (X-Api-Key, keys from config, 401). Any valid key is trusted; restricting keys per Dealership is a security extension
 
 ## Scenarios
 All scenarios are tagged `@R1`/`@R2`/`@R3` (core requirement of the brief). Scenarios below are the business cases; extra edge cases from QA review live in the same feature files.
