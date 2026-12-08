@@ -1,0 +1,320 @@
+# System Design: Unified Service Scheduler (Scenario A)
+
+Part 1 deliverable of the Keyloop technical assessment. It describes the service implemented in this repository.
+It is kept up to date with the code.
+
+**Scope:** one action, **booking a service appointment**, plus reading back the appointment that was booked. Everything traces to the three core requirements of the brief:
+
+| Id | Brief | Where it is enforced |
+| --- | --- | --- |
+| R1 | "A user can request an appointment … for a specific vehicle at a desired time" | `POST /api/v1/dealerships/{id}/appointments` |
+| R2 | "Check for the availability of both a ServiceBay and a qualified Technician for the entire service duration" | `WorkshopSchedule.Book` (domain), serialised by a per-Dealership lock |
+| R3 | "Persist the appointment, associating the customer, vehicle, technician, and service bay" | `appointment` table, written in one transaction with the outbox and idempotency record |
+
+Items that are not in the brief are marked **[Extension]**. Part 2 is the **backend**: REST API + PostgreSQL; the client is mocked with the OpenAPI document, Scalar UI, an `.http` file and cURL.
+
+Contents: [1 Architecture](#1-architecture) · [2 Data model and API](#2-data-model-and-api) · [3 Data flow](#3-data-flow) · [4 Technologies](#4-technologies) · [5 Observability](#5-observability) · [6 GenAI in the design phase](#6-genai-in-the-design-phase) · [7 Assumptions](#7-assumptions) · [8 Build for the future](#8-build-for-the-future)
+
+---
+
+## 1. Architecture
+
+The Scheduler is **one independently deployable, stateless service** with its own PostgreSQL database. Inside, it follows Clean Architecture with a DDD domain model, so the booking rules do not depend on any framework or database.
+
+```mermaid
+flowchart LR
+  subgraph Clients["Client (mocked)"]
+    C1["Online customer / Service Advisor<br/>(Scalar UI, .http file, cURL)"]
+  end
+
+  subgraph SVC["Scheduler Service (.NET 10, stateless, N replicas)"]
+    direction TB
+    API["Api<br/>Minimal API endpoints, API key check,<br/>validation, Problem Details"]
+    APP["Application<br/>BookAppointmentHandler:<br/>unit of work, lock, idempotency"]
+    DOM["Domain (pure C#)<br/>WorkshopSchedule aggregate,<br/>Availability Check, AllocationPolicy (BestFit)"]
+    INF["Infrastructure<br/>EF Core repositories, unit of work,<br/>Dealership row lock, outbox writer"]
+    API --> APP --> DOM
+    INF -. implements ports of .-> APP
+  end
+
+  DB[("PostgreSQL<br/>seeded master data, appointment,<br/>idempotency_record, outbox_message")]
+  RELAY["Outbox relay + message broker<br/>[Extension, not built]"]
+  OTEL["OpenTelemetry (OTLP)<br/>Aspire Dashboard locally"]
+
+  C1 -- "HTTPS + X-Api-Key<br/>+ Idempotency-Key" --> API
+  INF --> DB
+  RELAY -. "reads unpublished<br/>AppointmentBooked" .-> DB
+  SVC -. "traces, metrics, logs" .-> OTEL
+```
+
+### Component roles
+
+| Component | Role | Does not |
+| --- | --- | --- |
+| **Client (mocked)** | Sends a booking request, reads an appointment | No real frontend (the brief allows a mock) |
+| **Api** | Routes, API key authentication, input validation, maps use-case results to HTTP status codes and RFC 9457 Problem Details with a `reason` field | Contain business rules |
+| **Application** | `BookAppointmentHandler` orchestrates the use case: open unit of work → lock the Dealership → check idempotency → load the aggregate → call the domain → save → commit. Depends only on ports (interfaces) it defines | Contain business rules or SQL |
+| **Domain** | `WorkshopSchedule` (one Dealership, one local day) holds every booking invariant: past time, OpeningHours, vehicle overlap, eligible bay, qualified technician, half-open `[start, end)` windows, time zones. `IAllocationPolicy` (BestFit) picks the bay and technician. Produces `Appointment` and `AppointmentBooked` | Know about the database, HTTP or the system clock (time comes from NodaTime `IClock`) |
+| **Infrastructure** | EF Core + Npgsql implementations of the ports. The **only** place that knows SQL and the Dealership row lock (`SELECT … FOR UPDATE`) | |
+| **PostgreSQL** | Source of truth. Transactions and row locks serialise bookings of one Dealership. `EXCLUDE` constraints are a last safety net against overlap | Hold business logic (no stored procedures or triggers) |
+| **Outbox relay** [Extension] | Would publish `AppointmentBooked` rows to a broker. Writing the event to `outbox_message` in the booking transaction **is** in scope and built | |
+| **OpenTelemetry / Aspire Dashboard** | Receives traces, metrics and logs over OTLP for the demo | Production would export to Keyloop's observability backend |
+
+### Principles
+
+- **The domain decides, the database guarantees.** Rules are C# with unit tests. The database provides the transaction, the row lock and, as a safety net, exclusion constraints.
+- **No synchronous call to other systems while booking.** Master data is a seeded copy (A9), so a booking depends only on the service's own database.
+- **Stateless:** no in-memory lock or cache affects correctness, so replicas need no coordination.
+- **Dealership is the tenant unit:** every table carries `dealership_id`; it is also the future shard key.
+- **Enforced in CI:** `tests/Scheduler.ArchitectureTests` fails the build if a layer references a forbidden layer or framework.
+
+---
+
+## 2. Data model and API
+
+All instants are stored in UTC (`timestamptz`). Local time is used only to read OpeningHours, in the Dealership's IANA time zone.
+
+| Table | Key columns | Notes |
+| --- | --- | --- |
+| `dealership` | `id`, `name`, `timezone`, `opening_hours` (`jsonb`), `allocation_policy` (default `BestFit`) | OpeningHours is a value object: one open–close window per weekday, closed days are `null` and come only from configuration, e.g. `{"Mon": ["08:00","17:00"], …, "Sun": null}` |
+| `service_type` | `id`, `code`, `standard_duration` (`interval`) | |
+| `skill` | `code`, `name` | Catalogue, so a typo in a skill code fails a foreign key instead of silently refusing every booking |
+| `service_type_required_skill` | `service_type_id`, `skill_code` | RequiredSkills |
+| `service_bay`, `service_bay_supported_type` | bay `id`, `dealership_id`, `name`; supported service types | SupportedServiceTypes |
+| `technician`, `technician_skill`, `shift` | technician, skills, shifts as UTC ranges | |
+| `customer`, `vehicle` | ids, `dealership_id`, `vin` | References only, no personal data (A3) |
+| `appointment` | `id`, `dealership_id`, `customer_id`, `vehicle_id`, `service_type_id`, `service_bay_id`, `technician_id`, `service_start`, `service_end`, `created_at` | R3. `EXCLUDE USING gist` on bay, technician and vehicle with `tstzrange(start, end, '[)')` |
+| `idempotency_record` | PK (`dealership_id`, `idempotency_key`), `request_hash`, `appointment_id` | Safe retries |
+| `outbox_message` | `id`, `type`, `payload` (`jsonb`), `occurred_at`, `published_at` | `AppointmentBooked`, same transaction as the appointment |
+
+### API
+
+Generated from code into [docs/api/scheduler-api.json](../api/scheduler-api.json); CI fails if the committed copy drifts.
+
+`POST /api/v1/dealerships/{dealershipId}/appointments`, headers `X-Api-Key` and `Idempotency-Key` (client-generated UUID, one per booking intent):
+
+```json
+{ "serviceTypeId": "…", "customerId": "…", "vehicleId": "…", "desiredStartTime": "2030-01-07T09:00:00+00:00" }
+```
+
+`201 Created` with `Location`, body with the appointment, its `serviceWindow`, the chosen `serviceBay` and `technician`. Sending the same key and body again returns the original `201` with header `Idempotent-Replayed: true`.
+
+`GET /api/v1/dealerships/{dealershipId}/appointments/{appointmentId}` returns the same body, or 404.
+
+| HTTP | `reason` | When |
+| --- | --- | --- |
+| 400 | – | Missing or malformed field, missing `Idempotency-Key` |
+| 401 | – | Missing or unknown `X-Api-Key` |
+| 404 | `SERVICE_TYPE_NOT_FOUND`, `CUSTOMER_NOT_FOUND`, `VEHICLE_NOT_FOUND`, `DEALERSHIP_NOT_FOUND` | Unknown reference in this Dealership |
+| 422 | `IN_THE_PAST` | DesiredStartTime has passed |
+| 422 | `OUTSIDE_OPENING_HOURS` | ServiceWindow is not fully inside the day's OpeningHours |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Same key, different request |
+| 409 | `VEHICLE_ALREADY_BOOKED` | The vehicle already has an overlapping appointment |
+| 409 | `NO_ELIGIBLE_BAY` | No bay supports the service and is free for the whole window |
+| 409 | `NO_QUALIFIED_TECHNICIAN` | No technician has all RequiredSkills, is on shift and is free for the whole window |
+
+Convention: 422 = the request can never succeed as sent; 409 = valid, but conflicts with the current schedule.
+
+---
+
+## 3. Data flow
+
+### What "correct" means in the brief
+
+| Phrase in the brief | Commitment | Design consequence |
+| --- | --- | --- |
+| "Real-Time" | Decide on the schedule as it is now | No availability cache; synchronous answer |
+| "Before confirming" | "Booked" means the slot is really held | Check and write are one indivisible step |
+| "both a ServiceBay and a qualified Technician" | Missing either means the car cannot be serviced | Both are allocated in the same transaction |
+| "for the entire service duration" | Free for the whole window | Half-open overlap test on `[start, end)`; touching windows do not overlap |
+
+### Contention analysis: this is not a ticket sale
+
+- A Dealership has ~10 bays and ~8–15 technicians: a few dozen appointments per day. Promotions do not raise the number of *successful* bookings above physical capacity.
+- Bays, technicians and vehicles are never shared between Dealerships, so 20,000 Dealerships are 20,000 independent contention scopes.
+- Estimated load per Dealership: ~3 bookings/hour on average, ~9 at peak, ~50 in a burst (see [Load estimate](#load-estimate-assumptions-the-brief-gives-no-numbers)).
+
+So races are real but rare and local to one Dealership. One mistake is expensive (a customer arrives and nothing is free), so it must be impossible, but it does not need queues or distributed locks. Chosen: **the simplest mechanism that is always correct.**
+
+### Race protection: pessimistic lock on the aggregate
+
+The aggregate `WorkshopSchedule` is the consistency boundary. Before loading it, the repository locks the Dealership row in the booking transaction (`SELECT … FROM dealership WHERE id = @id FOR UPDATE`). A second booking for the same Dealership waits a few milliseconds and then reads the updated schedule; other Dealerships run fully in parallel. There is exactly one write path, so there is exactly one place that takes the lock.
+
+Behind the lock, PostgreSQL `EXCLUDE` constraints on bay, technician and vehicle reject any overlap that might ever bypass the code path. They are the safety net, not the mechanism.
+
+### Booking sequence
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant A as Api
+  participant H as BookAppointmentHandler
+  participant I as Infrastructure
+  participant S as WorkshopSchedule
+  participant DB as PostgreSQL
+
+  C->>A: POST /appointments (X-Api-Key, Idempotency-Key, body)
+  A->>A: authenticate, validate (400/401 without touching the DB)
+  A->>H: BookAppointmentCommand
+  H->>I: begin unit of work
+  H->>I: acquire Dealership lock
+  I->>DB: SELECT … FOR UPDATE (waits if another booking holds it)
+  H->>I: find idempotency record
+  alt key already used
+    H-->>C: same request → original 201 (Idempotent-Replayed) / different → 422
+  end
+  H->>I: load service type, customer, vehicle, bays, technicians, shifts, the day's appointments
+  H->>S: Book(request, now)
+  S-->>H: Appointment + AppointmentBooked, or RejectionReason
+  H->>I: save appointment + outbox_message + idempotency_record
+  H->>I: commit (releases the lock)
+  H-->>C: 201 / 409 / 422
+```
+
+**Domain order of checks** in `WorkshopSchedule.Book`: ServiceWindow = `[DesiredStartTime, + StandardDuration)` on UTC instants (correct across DST) → `IN_THE_PAST` → `OUTSIDE_OPENING_HOURS` → `VEHICLE_ALREADY_BOOKED` → `NO_ELIGIBLE_BAY` → `NO_QUALIFIED_TECHNICIAN` → AllocationPolicy picks one bay and one technician.
+
+**BestFit (default AllocationPolicy):** score = idle gap before + after the window on the candidate's own schedule, so the workshop's free time is not fragmented. Ties: the bay that supports fewer service types (keep versatile bays free), then the technician with fewer bookings that day, then id, so the result is deterministic.
+
+**Two requests for the last slot:** the second waits for the lock, then sees the first appointment and receives the real reason (409 `NO_ELIGIBLE_BAY` or `NO_QUALIFIED_TECHNICIAN`). There is no special "race" error because the race cannot happen.
+
+**A retry of a booking that already succeeded** is recognised by its key under the lock, before availability is checked, so it returns the original 201 even though the slot is now full (by its own appointment).
+
+### Alternatives considered
+
+| Option | Pros | Cons | Decision |
+| --- | --- | --- | --- |
+| **Pessimistic lock per Dealership** | Always correct, simplest, standard SQL, no retry | Bookings of one Dealership queue for a few ms | **Chosen** |
+| Finer locks per bay/technician/vehicle | More parallelism in one Dealership | Fixed lock order to avoid deadlocks; retry when two requests pick the same best candidate | Upgrade step 1 |
+| Optimistic (version / exclusion constraint as the mechanism) | Nobody waits | Must catch conflicts and retry the allocation | Upgrade step 2 |
+| `SERIALIZABLE` isolation | No explicit lock | Generic serialization failures, whole-transaction retries, hard to explain | Rejected |
+| Distributed lock (Redis) | Database independent | TTL expiry can still double-book; more infrastructure | Rejected |
+| Single writer queue per Dealership | No lock | Asynchronous API contradicts "real-time"; overkill at this load | Rejected |
+
+---
+
+## 4. Technologies
+
+Keyloop is stack-agnostic, so the criteria were: (1) prove the schedule is correct, (2) a stack the author knows deeply enough to verify every line an AI writes, (3) runs locally with one command.
+
+| Area | Choice | Why | Considered |
+| --- | --- | --- | --- |
+| Language, runtime | **C# / .NET 10 (LTS)** | Author's strongest stack (6+ years); LTS; fast async I/O | Java/Spring, Node.js |
+| Web API | **ASP.NET Core Minimal APIs** | Little ceremony for two endpoints; built-in OpenAPI, Problem Details, health checks | MVC controllers |
+| Database | **PostgreSQL 18** | ACID transaction around lock + read + write; relational data; `jsonb` for OpeningHours; `EXCLUDE` constraints; light Docker image for compose and Testcontainers; managed on every cloud. One instance carries the design load for 20,000 Dealerships | SQL Server (same design, `UPDLOCK` instead of `FOR UPDATE`); MongoDB (multi-document transactions and row locks are not its strength) |
+| Data access | **EF Core 10 + Npgsql** | Versioned migrations, LINQ, unit of work via `DbContext`; the lock is the one raw SQL line | Dapper |
+| Time | **NodaTime** | Local OpeningHours → UTC correctly on DST days; `IClock` makes time testable | `DateTime` + `TimeZoneInfo` |
+| API contract | **OpenAPI** generated at build + **Scalar** UI + `.http` file | Mock client allowed by the brief; contract committed and drift-checked | Swashbuckle |
+| Observability | **OpenTelemetry .NET** → OTLP; **Aspire Dashboard** locally | Open standard, vendor neutral; one container shows all three signals | Serilog + Seq, Prometheus + Grafana + Jaeger |
+| Tests | **xUnit v3**, **Reqnroll** (Gherkin), **Testcontainers** PostgreSQL, `WebApplicationFactory` | Plain-language acceptance scenarios readable by non-developers; concurrency tests need real row locks | EF InMemory / SQLite (no row locks: concurrency tests would pass falsely) |
+| Packaging | **Docker Compose** | `docker compose up`: API + PostgreSQL + Aspire Dashboard, migrated and seeded | Kubernetes (overkill for the exercise) |
+| CI | **GitHub Actions** | Build, OpenAPI drift check, architecture, domain, integration and acceptance tests on every push | |
+
+---
+
+## 5. Observability
+
+Goal: during an incident, answer three questions. **Can customers book?** **Why are bookings refused?** **Where is it slow?** All signals use OpenTelemetry and are exported over OTLP. Business instruments live in `Scheduler.Application/Telemetry/SchedulerTelemetry.cs` and use only BCL `System.Diagnostics`, so the inner layers do not depend on OpenTelemetry; `Scheduler.Api` subscribes to them.
+
+**Logs** (structured, with `trace_id`/`span_id`): one `Information` line per booking with outcome, reason, dealership id, service type id, appointment id, replay flag and duration; a `Warning` when the Dealership lock wait exceeds 100 ms. Ids only: no customer names, no VIN, no API key.
+
+**Traces:** ASP.NET Core and Npgsql auto-instrumentation, plus spans `BookAppointment` (root, tags `dealership.id`, `booking.outcome`, `booking.reason`), `AcquireScheduleLock`, `LoadSchedulingContext`, `EvaluateAvailability`, `PersistAppointment`.
+
+**Metrics** (meter `Scheduler`):
+
+| Metric | Type | Tags | Question it answers |
+| --- | --- | --- | --- |
+| `scheduler.bookings` | Counter | `outcome` (booked/rejected/failed), `reason` | Refusal rate by reason: missing bays or missing skills? |
+| `scheduler.booking.duration` | Histogram (ms) | `outcome` | p95 against the 300 ms target |
+| `scheduler.lock.wait` | Histogram (ms) | – | Contention inside a Dealership; the signal to move to finer locks |
+| `scheduler.idempotency.replays` | Counter | `result` (replayed/key_reused) | Are clients retrying, or misusing keys? |
+| Built in | | | `http.server.request.duration`, .NET runtime, Npgsql |
+
+`dealership_id` is never a metric tag (20,000+ values); per-Dealership questions go to logs and traces. An integration test asserts these metrics are emitted by a real booking and its retry.
+
+**Health:** `/health/live` (process up), `/health/ready` (PostgreSQL reachable).
+
+**Suggested alerts (assumed SLOs):**
+
+| Alert | Threshold | First action |
+| --- | --- | --- |
+| p95 `scheduler.booking.duration` | > 300 ms for 10 min | Open the slowest traces: which span grew |
+| HTTP 5xx rate | > 1% for 5 min | Error logs by `trace_id` |
+| p95 `scheduler.lock.wait` | > 100 ms for 15 min | One Dealership's contention exceeds the assumption; consider finer locks |
+
+No double-booking alert is needed: the lock makes it impossible in the booking path, the exclusion constraints back it up, and the concurrency scenarios prove it in CI.
+
+---
+
+## 6. GenAI in the design phase
+
+> **[To be written by the author.]** This section must describe what actually happened, in the author's own words. The running log is [docs/ai-log.md](../ai-log.md). Suggested structure:
+>
+> - **Tools used** and for what.
+> - **Strategy:** what the AI produced quickly and which decisions the author made (scope cut to the three requirements, ubiquitous language as the shared vocabulary for docs, code, tests and prompts, lock mechanism chosen from business analysis).
+> - **How AI output was verified:** traceability to the brief, sources for company facts, plain-language acceptance scenarios approved before code, concurrency tests on real PostgreSQL, architecture tests in CI.
+> - **One concrete example** where the AI was wrong or over-designed and how it was caught.
+> - **Lessons learned.**
+
+---
+
+## 7. Assumptions
+
+The brief asks to document assumptions where it is unclear.
+
+| # | Assumption | If wrong |
+| --- | --- | --- |
+| A1 | Timed-job model: an appointment holds a bay and a technician for exactly its ServiceWindow (no drop-off model) | Add drop-off slots and a daily planning step |
+| A2 | "A user" is an online customer or a Service Advisor; both use the same API | No change to the logic |
+| A3 | Customer and Vehicle already exist and are referenced by id; no personal data stored. Any valid API key is trusted (authentication only); restricting keys per Dealership is a security extension | Add customer lookup/creation; add a 403 check in the Api layer |
+| A4 | One ServiceType per appointment; duration = its StandardDuration, independent of the vehicle model | Compute duration from several jobs and the model |
+| A5 | "Qualified" = has all RequiredSkills (yes/no skills). Bays declare SupportedServiceTypes directly | Skill levels; a BayType layer when the service catalogue grows |
+| A6 | Technician available = inside a Shift and no overlapping appointment; bay available = inside OpeningHours and no overlapping appointment. UTC storage, Dealership time zone for local rules | Add leave and bay maintenance as blocking intervals |
+| A7 | When several pairs fit, the system picks one with BestFit; the user does not choose | Change the policy only |
+| A8 | Book exactly at DesiredStartTime; no alternative-slot search, no holds, no overbooking | Add a slot search API |
+| A9 | Master data (Dealership, bays, technicians, skills, shifts, service types, customers, vehicles) is seeded | Sync from the DMS through events |
+| T1 | One PostgreSQL primary carries the load for 20,000 Dealerships | Shard by `dealership_id` |
+| T2 | Clients generate one `Idempotency-Key` per booking intent | Rely on the vehicle-overlap rule only |
+| T3 | Events are delivered at least once; consumers de-duplicate by event id | Broker with stronger guarantees |
+
+**Out of scope, considered on purpose:** cancel, reschedule, check-in, no-show handling; slot search and holds; technician leave, bay maintenance, lunch breaks; several services per appointment; customer and master data management; reminders, repair orders, payments; events other than `AppointmentBooked`.
+
+---
+
+## 8. Build for the future
+
+| Quality | In this implementation | When it needs to grow [Extension] |
+| --- | --- | --- |
+| **Scalability** | Stateless replicas; every row carries `dealership_id` | Shard PostgreSQL by `dealership_id` (no cross-Dealership transaction exists); PgBouncer; monthly partitions of `appointment` |
+| **Performance** | One booking ≈ lock + one read of the day + one transaction; allocation in memory on a small set; indexes on resource + start time. Estimated lock hold ~10–20 ms, end-to-end ~20–50 ms | Cache master data per Dealership; push candidate filtering to SQL for very large workshops; measure with k6 first |
+| **Reliability** | Per-Dealership lock, exclusion constraints, idempotency keys, transactional outbox, health checks | Multi-AZ PostgreSQL, outbox relay to a real broker, `lock_timeout` → 503 + `Retry-After` |
+| **Maintainability** | Clean Architecture enforced by tests; pure domain with 31 unit tests; names from the ubiquitous language; AllocationPolicy is a strategy | More policies (PreserveScarceSkills, BalanceLoad) per Dealership without touching the rest |
+| **Observability** | See section 5 | Outbox lag gauge once the relay exists |
+
+### Load estimate (assumptions, the brief gives no numbers)
+
+| | Main assumption | Growth target (×5) |
+| --- | --- | --- |
+| Dealerships | 20,000 (Keyloop publishes "20,000+ retailers") | 100,000 |
+| Design bookings/second (burst × 1.3) | ~340 | ~1,700 |
+| Concurrent requests in the service | ~17 | ~85 |
+| Busy DB connections | ~8 | ~41 → shard + PgBouncer |
+| Bookings per Dealership per hour (peak / burst) | ~9 / ~50 | unchanged |
+| Lock wait | near zero | unchanged: contention grows with one Dealership's load, not with the number of Dealerships |
+
+Method: Little's law (concurrent requests = arrival rate × latency), applied per level from bookings per day down to DB connections.
+
+### Trade-offs accepted
+
+| Decision | Gain | Cost |
+| --- | --- | --- |
+| Load the day into memory, decide in the domain | Fast pure tests, readable rules, easy to change policy | Not suited to hundreds of bays per Dealership; then filter candidates in SQL |
+| Coarse lock per Dealership | Always correct, simple, no retries | Bookings of one Dealership queue for milliseconds |
+| One service, one database | Local transactions, simple | No separate read model for reporting yet |
+| Seeded master data | Booking depends on no other system | Copy can be stale; production needs sync from the DMS |
+| OpeningHours as `jsonb` on `dealership` | One table and join fewer; a value object in DDD terms | Format validated in the domain, not the DB; holidays and lunch breaks need a richer structure |
+| At-least-once events via outbox | No lost events, no two-phase commit | Consumers must de-duplicate |
+
+### Production direction [Extension]
+
+Bookings happen 24/7 (Keyloop reports 45% of online bookings outside business hours), so: rolling deploys with several replicas, expand → migrate → contract migrations run as a job before rollout, graceful shutdown that never cuts a booking transaction. Container image → Kubernetes (readiness on `/health/ready`, HPA on latency), managed PostgreSQL (e.g. Amazon RDS/Aurora), infrastructure as code (Terraform), OAuth2 client credentials at an API gateway instead of static API keys.

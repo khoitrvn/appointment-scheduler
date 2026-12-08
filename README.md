@@ -4,6 +4,9 @@ Backend service that books a service appointment only when an eligible **Service
 
 > Status: booking and get-by-id implemented; all 35 acceptance scenarios green. See [docs/progress.md](docs/progress.md).
 
+## Design
+System design document (Part 1): [docs/design/system-design.md](docs/design/system-design.md).
+
 ## Stack
 .NET 10 (Minimal APIs) · PostgreSQL 18 · EF Core 10 + Npgsql · NodaTime · OpenTelemetry → Aspire Dashboard · xUnit v3 + Testcontainers · Docker Compose · GitHub Actions
 
