@@ -6,6 +6,7 @@
     <Project Path="src/Scheduler.Infrastructure/Scheduler.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Scheduler.AcceptanceTests/Scheduler.AcceptanceTests.csproj" />
     <Project Path="tests/Scheduler.ArchitectureTests/Scheduler.ArchitectureTests.csproj" />
     <Project Path="tests/Scheduler.Domain.Tests/Scheduler.Domain.Tests.csproj" />
     <Project Path="tests/Scheduler.IntegrationTests/Scheduler.IntegrationTests.csproj" />

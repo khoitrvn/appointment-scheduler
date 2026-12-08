@@ -30,7 +30,7 @@ src/Scheduler.Domain          pure domain model (no framework dependencies)
 src/Scheduler.Application     use-case orchestration
 src/Scheduler.Infrastructure  EF Core, PostgreSQL, locking
 src/Scheduler.Api             HTTP endpoints, OpenAPI, telemetry
-tests/                        architecture, domain, integration tests
+tests/                        architecture, domain, integration and acceptance (S-1..S-16) tests
 docs/api/                     generated OpenAPI contract
 ```
 

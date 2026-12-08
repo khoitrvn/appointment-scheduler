@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Acceptance tests = the definition of done, one test per scenario S-x.
+    Black-box: real HTTP API, real PostgreSQL.
+    Scenarios/ is human-approved and locked for agents. Harness/ is plumbing and may change.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Scheduler.Api\Scheduler.Api.csproj" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+</Project>

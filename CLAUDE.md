@@ -8,6 +8,7 @@ The design lives in `docs/design/system-design.md` (scope, assumptions, data mod
 - Fast gate, no Docker: `./scripts/verify-fast.sh` (build + architecture + domain tests; also runs as Stop hook)
 - All tests (needs Docker for Testcontainers): `dotnet test --solution Scheduler.slnx`
 - One project: `dotnet test --project tests/Scheduler.Domain.Tests`
+- Acceptance (definition of done, needs Docker): `dotnet test --project tests/Scheduler.AcceptanceTests`
 - Run locally: `docker compose up --build` → http://localhost:8080/scalar, telemetry at http://localhost:18888
 
 ## Architecture (strict Clean Architecture + DDD)
@@ -31,6 +32,8 @@ The design lives in `docs/design/system-design.md` (scope, assumptions, data mod
 
 ## Working agreement
 - One scenario or layer per change. Plan first, wait for approval, then code.
-- Tests are named after scenario ids (`S06_TwoConcurrentRequests_OnlyOneSucceeds`). Do not edit or delete approved acceptance tests to make code pass.
+- `tests/Scheduler.AcceptanceTests/Scenarios/` is human-approved and locked: never edit, skip or delete those tests. If one looks wrong, stop and say why.
+- `tests/Scheduler.AcceptanceTests/Harness/` (seed SQL, HTTP client) may change when the schema or auth changes, but must not change what a scenario asserts. Call out any harness change in your summary.
+- A feature is done when its acceptance test is green. Add focused domain unit tests (`Scheduler.Domain.Tests`) named after scenario ids as you build the domain.
 - Report evidence: the command you ran and its output, not "all tests pass".
 - Update `docs/progress.md` when a scenario turns green.
