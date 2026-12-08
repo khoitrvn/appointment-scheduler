@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Scheduler.Application.Abstractions;
 using Scheduler.Infrastructure.Persistence;
+using Scheduler.Infrastructure.Scheduling;
 
 namespace Scheduler.Infrastructure;
 
@@ -19,6 +21,13 @@ public static class DependencyInjection
                     ?? throw new InvalidOperationException($"Missing connection string '{ConnectionStringName}'."),
                 npgsql => npgsql.UseNodaTime())
             .UseSnakeCaseNamingConvention());
+
+        services.AddScoped<IUnitOfWorkFactory, UnitOfWorkFactory>();
+        services.AddScoped<IDealershipLock, DealershipLock>();
+        services.AddScoped<IReferenceDataReader, ReferenceDataReader>();
+        services.AddScoped<IWorkshopScheduleRepository, WorkshopScheduleRepository>();
+        services.AddScoped<IIdempotencyStore, IdempotencyStore>();
+        services.AddScoped<IAppointmentReader, AppointmentReader>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<SchedulerDbContext>("postgres", tags: ["ready"]);

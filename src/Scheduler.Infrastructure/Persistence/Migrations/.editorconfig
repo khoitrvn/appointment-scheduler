@@ -1,0 +1,4 @@
+# EF Core migrations are generated code; keep analyzers for hand-written code only.
+[*.cs]
+generated_code = true
+dotnet_diagnostic.CA1861.severity = none
