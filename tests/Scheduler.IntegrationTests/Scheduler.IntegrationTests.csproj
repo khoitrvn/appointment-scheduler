@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- HTTP-level tests against a real PostgreSQL (Testcontainers). Requires Docker. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Scheduler.Api\Scheduler.Api.csproj" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+</Project>

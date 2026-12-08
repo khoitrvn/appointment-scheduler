@@ -1,0 +1,38 @@
+# Keyloop Unified Service Scheduler (Scenario A)
+
+Backend service that books a service appointment only when an eligible **ServiceBay** and a qualified **Technician** are both free for the whole service window, and stores the confirmed **Appointment**.
+
+> Status: skeleton. Contract, architecture guards, local stack and CI are in place; booking logic is next. See [docs/progress.md](docs/progress.md).
+
+## Stack
+.NET 10 (Minimal APIs) · PostgreSQL 18 · EF Core 10 + Npgsql · NodaTime · OpenTelemetry → Aspire Dashboard · xUnit v3 + Testcontainers · Docker Compose · GitHub Actions
+
+## Run
+```bash
+docker compose up --build
+```
+- API reference (Scalar): http://localhost:8080/scalar
+- OpenAPI: http://localhost:8080/openapi/v1.json (committed copy: [docs/api/scheduler-api.json](docs/api/scheduler-api.json))
+- Telemetry (logs, traces, metrics): http://localhost:18888
+- Sample requests: [http/appointments.http](http/appointments.http)
+
+## Build and test
+Requires .NET 10 SDK; integration tests also need Docker.
+```bash
+dotnet build Scheduler.slnx
+dotnet test --solution Scheduler.slnx          # architecture + domain + integration
+./scripts/verify-fast.sh                        # fast gate without Docker
+```
+
+## Repository layout
+```
+src/Scheduler.Domain          pure domain model (no framework dependencies)
+src/Scheduler.Application     use-case orchestration
+src/Scheduler.Infrastructure  EF Core, PostgreSQL, locking
+src/Scheduler.Api             HTTP endpoints, OpenAPI, telemetry
+tests/                        architecture, domain, integration tests
+docs/api/                     generated OpenAPI contract
+```
+
+## AI Collaboration Narrative
+_To be written from [docs/ai-log.md](docs/ai-log.md)._

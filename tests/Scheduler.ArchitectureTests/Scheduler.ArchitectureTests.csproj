@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Clean Architecture rules as tests: a wrong-layer reference (by a human or an AI agent) turns CI red. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Scheduler.Api\Scheduler.Api.csproj" />
+  </ItemGroup>
+</Project>

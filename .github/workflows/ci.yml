@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Scheduler.slnx
+
+      # Warnings are errors (Directory.Build.props). Build also regenerates docs/api/scheduler-api.json.
+      - name: Build
+        run: dotnet build Scheduler.slnx --no-restore -c Release
+
+      - name: OpenAPI contract is up to date
+        run: git diff --exit-code -- docs/api/ || (echo "::error::docs/api is stale. Run 'dotnet build' and commit the spec." && exit 1)
+
+      # ubuntu-latest ships Docker, so Testcontainers runs a real PostgreSQL here.
+      - name: Test (architecture, domain, integration)
+        run: dotnet test --solution Scheduler.slnx --no-build -c Release

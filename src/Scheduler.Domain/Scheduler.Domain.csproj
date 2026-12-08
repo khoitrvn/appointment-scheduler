@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure domain: NO reference to EF Core, ASP.NET Core or any other project.
+       Only NodaTime (time types, not infrastructure). Guarded by architecture tests. -->
+  <ItemGroup>
+    <PackageReference Include="NodaTime" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,22 @@
+# Client mock for the Scheduler API (VS Code REST Client / JetBrains / Visual Studio).
+# Seed ids are filled in once seed data exists.
+@baseUrl = http://localhost:8080
+@dealershipId = 00000000-0000-0000-0000-000000000001
+
+### Readiness (API + PostgreSQL)
+GET {{baseUrl}}/health/ready
+
+### Book an appointment
+POST {{baseUrl}}/api/v1/dealerships/{{dealershipId}}/appointments
+Content-Type: application/json
+Idempotency-Key: {{$guid}}
+
+{
+  "serviceTypeId": "00000000-0000-0000-0000-000000000000",
+  "customerId": "00000000-0000-0000-0000-000000000000",
+  "vehicleId": "00000000-0000-0000-0000-000000000000",
+  "desiredStartTime": "2026-12-15T09:00:00+00:00"
+}
+
+### Get an appointment
+GET {{baseUrl}}/api/v1/dealerships/{{dealershipId}}/appointments/00000000-0000-0000-0000-000000000000
