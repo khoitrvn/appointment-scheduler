@@ -18,6 +18,8 @@ public sealed class SchedulerHost : WebApplicationFactory<Program>, IAsyncLifeti
 {
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18-alpine").Build();
 
+    public const string ApiKey = "acceptance-test-key";
+
     public string ConnectionString => _postgres.GetConnectionString();
 
     public async ValueTask InitializeAsync()
@@ -33,6 +35,7 @@ public sealed class SchedulerHost : WebApplicationFactory<Program>, IAsyncLifeti
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Scheduler", _postgres.GetConnectionString());
+        builder.UseSetting("Auth:ApiKeys:0", ApiKey);
     }
 
     /// <summary>Truncates every table except the migrations history.</summary>

@@ -18,14 +18,15 @@ public sealed record OpeningHours(string Open, string Close);
 /// </summary>
 public sealed class Seed(string connectionString)
 {
-    public async Task<Dealership> DealershipAsync(OpeningHours hours, string timezone = "Europe/London", string name = "Dealership")
+    /// <summary>Same open–close window on every listed day; days not listed are closed (null in config).</summary>
+    public async Task<Dealership> DealershipAsync(
+        OpeningHours hours, string timezone = "Europe/London", string name = "Dealership", IReadOnlyCollection<DayOfWeek>? openDays = null)
     {
+        openDays ??= [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday];
         var window = new[] { hours.Open, hours.Close };
-        var openingHours = JsonSerializer.Serialize(new Dictionary<string, string[]?>
-        {
-            ["Mon"] = window, ["Tue"] = window, ["Wed"] = window, ["Thu"] = window,
-            ["Fri"] = window, ["Sat"] = window, ["Sun"] = null,
-        });
+        var openingHours = JsonSerializer.Serialize(Enum.GetValues<DayOfWeek>().ToDictionary(
+            day => day.ToString()[..3],
+            day => openDays.Contains(day) ? window : null));
 
         var dealership = new Dealership(Guid.NewGuid(), name);
         await ExecuteAsync(

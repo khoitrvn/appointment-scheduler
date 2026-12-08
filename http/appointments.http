@@ -2,6 +2,7 @@
 # Seed ids are filled in once seed data exists.
 @baseUrl = http://localhost:8080
 @dealershipId = 00000000-0000-0000-0000-000000000001
+@apiKey = dev-api-key
 
 ### Readiness (API + PostgreSQL)
 GET {{baseUrl}}/health/ready
@@ -9,6 +10,7 @@ GET {{baseUrl}}/health/ready
 ### Book an appointment
 POST {{baseUrl}}/api/v1/dealerships/{{dealershipId}}/appointments
 Content-Type: application/json
+X-Api-Key: {{apiKey}}
 Idempotency-Key: {{$guid}}
 
 {
@@ -20,3 +22,4 @@ Idempotency-Key: {{$guid}}
 
 ### Get an appointment
 GET {{baseUrl}}/api/v1/dealerships/{{dealershipId}}/appointments/00000000-0000-0000-0000-000000000000
+X-Api-Key: {{apiKey}}

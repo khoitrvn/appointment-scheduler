@@ -12,7 +12,7 @@ Feature: Sending the same booking twice never creates two appointments
     And technician "Tina" works from 08:00 to 17:00
     And customer "Anna" owns a car
 
-  @S-07
+  @R3 @S-07
   Scenario: S-7 Repeating a booking returns the original appointment
     When Anna books "Periodic Service" at 09:00 with request key "K1"
     And Anna books "Periodic Service" at 09:00 with request key "K1"
@@ -20,7 +20,7 @@ Feature: Sending the same booking twice never creates two appointments
     And the second answer is marked as a repeat
     And the dealership has 1 appointment
 
-  @S-16
+  @R3 @S-16
   Scenario: S-16 Reusing a request key for a different booking is refused
     When Anna books "Periodic Service" at 09:00 with request key "K1"
     And Anna books "Engine Diagnostics" at 09:00 with request key "K1"

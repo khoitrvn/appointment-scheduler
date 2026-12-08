@@ -6,7 +6,7 @@ Feature: Choose the bay and technician that waste the least time
     Given the dealership "Riverside Motors" in "Europe/London" is open from 08:00 to 17:00, Monday to Saturday
     And customer "Anna" owns a car
 
-  @S-12
+  @R2 @S-12
   Scenario: S-12 The technician whose free time is filled exactly is chosen
     Given the service "Engine Diagnostics" takes 60 minutes
     And bay "Bay 1" can do "Engine Diagnostics"

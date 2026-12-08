@@ -11,14 +11,14 @@ Feature: Opening hours follow the dealership's local time
     And technician "Tom" works from 07:00 to 19:00
     And customer "Anna" owns a car
 
-  @S-11
+  @R2 @S-11
   Scenario: S-11 The first slot of the day after clocks go forward is accepted
     When Anna books "Engine Diagnostics" at 08:00
     Then the booking is confirmed with:
       | time | 08:00 to 09:00 |
     And the appointment is saved as 07:00 to 08:00 UTC
 
-  @S-11
+  @R2 @S-11
   Scenario: S-11 Closing time after clocks go forward is still 17:00 local
     When Anna books "Engine Diagnostics" at 16:30
     Then the booking is refused because it is outside opening hours

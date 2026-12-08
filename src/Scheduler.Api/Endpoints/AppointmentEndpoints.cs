@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Scheduler.Api.Contracts;
+using Scheduler.Api.Security;
 
 namespace Scheduler.Api.Endpoints;
 
@@ -13,7 +14,9 @@ internal static class AppointmentEndpoints
     public static IEndpointRouteBuilder MapAppointmentEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/v1/dealerships/{dealershipId:guid}/appointments")
-            .WithTags("Appointments");
+            .WithTags("Appointments")
+            .RequireApiKey()
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         group.MapPost("/", BookAppointment)
             .WithName("BookAppointment")

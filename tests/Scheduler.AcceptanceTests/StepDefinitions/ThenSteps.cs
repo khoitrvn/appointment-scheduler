@@ -64,6 +64,33 @@ public sealed class ThenSteps(World world)
     [Then(@"^the answer is ""not found""$")]
     public void NotFound() => Assert.Equal(HttpStatusCode.NotFound, world.LastAnswer.Status);
 
+    [Then(@"^the answer is ""not authenticated""$")]
+    public void NotAuthenticated() => Assert.Equal(HttpStatusCode.Unauthorized, world.LastAnswer.Status);
+
+    [Then(@"^the answer says where to find the appointment$")]
+    public void LocationHeader()
+    {
+        Assert.NotNull(world.LastAnswer.Location);
+        Assert.EndsWith(
+            $"/api/v1/dealerships/{world.Home.Id}/appointments/{world.LastAnswer.AppointmentId}",
+            world.LastAnswer.Location!.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Then(@"^the other booking is refused because (.+)$")]
+    public void OtherRefused(string why)
+    {
+        Assert.Single(world.Answers, a => a.Status == HttpStatusCode.Created);
+        AssertRefused(world.Answers.Single(a => a.Status != HttpStatusCode.Created), why);
+    }
+
+    [Then(@"^all (\d+) answers show the same confirmed appointment$")]
+    public void AllSameAppointment(int count)
+    {
+        Assert.Equal(count, world.Answers.Count);
+        Assert.All(world.Answers, a => Assert.Equal(HttpStatusCode.Created, a.Status));
+        Assert.Single(world.Answers.Select(a => a.AppointmentId).Distinct());
+    }
+
     [Then(@"^the answer is ""invalid request""$")]
     public void Invalid() => Assert.Equal(HttpStatusCode.BadRequest, world.LastAnswer.Status);
 

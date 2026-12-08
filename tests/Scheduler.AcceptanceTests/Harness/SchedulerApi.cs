@@ -12,14 +12,24 @@ public sealed record ApiResult(HttpStatusCode Status, JsonElement? Body, string?
     public Guid TechnicianId => Body!.Value.GetProperty("technician").GetProperty("id").GetGuid();
     public DateTimeOffset WindowStart => Body!.Value.GetProperty("serviceWindow").GetProperty("start").GetDateTimeOffset();
     public DateTimeOffset WindowEnd => Body!.Value.GetProperty("serviceWindow").GetProperty("end").GetDateTimeOffset();
+
+    // Readable failure messages: print only the raw fields (the shortcuts above throw when there is no body).
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"Status = {(int)Status} {Status}, Reason = {Reason}, Replayed = {Replayed}, Body = {Body}");
+        return true;
+    }
 }
 
 /// <summary>
-/// Thin client over the public contract (docs/api/scheduler-api.json). Authentication is added here
-/// once API keys exist, so scenarios stay unchanged.
+/// Thin client over the public contract (docs/api/scheduler-api.json). Sends the test API key
+/// unless a scenario asks for a missing or unknown key.
 /// </summary>
 public sealed class SchedulerApi(HttpClient http)
 {
+    /// <summary>API key sent with the next requests: the valid test key, null (no header) or any other value.</summary>
+    public string? ApiKey { get; set; } = SchedulerHost.ApiKey;
+
     public Task<ApiResult> BookAsync(
         Dealership dealership, ServiceType serviceType, Vehicle vehicle, DateTimeOffset desiredStartTime,
         Guid? idempotencyKey = null) =>
@@ -33,6 +43,7 @@ public sealed class SchedulerApi(HttpClient http)
         {
             Content = JsonContent.Create(new { serviceTypeId, customerId, vehicleId, desiredStartTime }),
         };
+        AddApiKey(request);
         if (idempotencyKey is { } key)
         {
             request.Headers.Add("Idempotency-Key", key.ToString());
@@ -44,10 +55,18 @@ public sealed class SchedulerApi(HttpClient http)
 
     public async Task<ApiResult> GetAsync(Guid dealershipId, Guid appointmentId)
     {
-        using var response = await http.GetAsync(
-            new Uri($"/api/v1/dealerships/{dealershipId}/appointments/{appointmentId}", UriKind.Relative),
-            TestContext.Current.CancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/dealerships/{dealershipId}/appointments/{appointmentId}");
+        AddApiKey(request);
+        using var response = await http.SendAsync(request, TestContext.Current.CancellationToken);
         return await ToResultAsync(response);
+    }
+
+    private void AddApiKey(HttpRequestMessage request)
+    {
+        if (ApiKey is not null)
+        {
+            request.Headers.Add("X-Api-Key", ApiKey);
+        }
     }
 
     private static async Task<ApiResult> ToResultAsync(HttpResponseMessage response)

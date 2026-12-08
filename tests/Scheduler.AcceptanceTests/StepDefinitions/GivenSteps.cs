@@ -19,6 +19,18 @@ public sealed partial class GivenSteps(World world)
         world.Dealerships[name] = await world.Seed.DealershipAsync(new OpeningHours(open, close), timezone, name);
     }
 
+    [Given(@"^the dealership ""([^""]*)"" in ""([^""]*)"" is open from (\d\d:\d\d) to (\d\d:\d\d), every day$")]
+    public async Task DealershipOpenEveryDay(string name, string timezone, string open, string close)
+    {
+        if (world.Dealerships.Count == 0)
+        {
+            world.HomeTimeZone = TimeZoneInfo.FindSystemTimeZoneById(timezone);
+        }
+
+        world.Dealerships[name] = await world.Seed.DealershipAsync(
+            new OpeningHours(open, close), timezone, name, Enum.GetValues<DayOfWeek>());
+    }
+
     [Given(@"^the day is (\w+ \d+ \w+ \d{4})$")]
     public void TheDayIs(string day) => world.Day = ParseDay(day);
 
@@ -29,6 +41,10 @@ public sealed partial class GivenSteps(World world)
     [Given(@"^the service ""([^""]*)"" takes (\d+) minutes and needs the skill ""([^""]*)""$")]
     public async Task ServiceWithSkill(string name, int minutes, string skill) =>
         world.Services[name] = await world.Seed.ServiceTypeAsync(World.Code(name), minutes, World.Code(skill));
+
+    [Given(@"^the service ""([^""]*)"" takes (\d+) minutes and needs the skills ""([^""]*)"" and ""([^""]*)""$")]
+    public async Task ServiceWithTwoSkills(string name, int minutes, string skill1, string skill2) =>
+        world.Services[name] = await world.Seed.ServiceTypeAsync(World.Code(name), minutes, World.Code(skill1), World.Code(skill2));
 
     [Given(@"^bay ""([^""]*)"" can do (.+)$")]
     public async Task Bay(string name, string services)
@@ -78,6 +94,17 @@ public sealed partial class GivenSteps(World world)
         world.Seed.ExistingAppointmentAsync(
             world.Home, world.Cars[customer], world.Services.Values.First(), world.Bays[bay], world.Technicians[technician],
             world.Local(from), world.Local(to));
+
+    /// <summary>Another dealership with its own bay, technician and an appointment at the given time.</summary>
+    [Given(@"^""([^""]*)"" already has an appointment for ""([^""]*)"" from (\d\d:\d\d) to (\d\d:\d\d)$")]
+    public async Task OtherDealershipHasAppointment(string dealership, string service, string from, string to)
+    {
+        var other = world.Dealerships[dealership];
+        var bay = await world.Seed.BayAsync(other, "Their bay", world.Services[service]);
+        var tech = await world.Seed.TechnicianAsync(other, "Their technician", (world.Local("00:00"), world.Local("23:59")));
+        var car = await world.Seed.VehicleAsync(other);
+        await world.Seed.ExistingAppointmentAsync(other, car, world.Services[service], bay, tech, world.Local(from), world.Local(to));
+    }
 
     /// <summary>"Given Anna has booked ..." goes through the API, like a real earlier booking.</summary>
     [Given(@"^(\w+) has booked ""([^""]*)"" at (\d\d:\d\d)$")]
