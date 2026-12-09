@@ -15,7 +15,7 @@ curl http://localhost:8080/health/ready   # 200 when ready
 ```
 | | |
 | --- | --- |
-| API reference, try requests (Scalar) | http://localhost:8080/scalar |
+| API reference, try requests (Scalar, prefilled with the demo dealership, ids and API key) | http://localhost:8080/scalar |
 | Telemetry: traces, metrics, logs | http://localhost:18888 |
 | Sample requests | [http/appointments.http](http/appointments.http) |
 

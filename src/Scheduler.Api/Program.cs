@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using NodaTime;
-using Scalar.AspNetCore;
 using Scheduler.Api.Endpoints;
 using Scheduler.Api.Observability;
+using Scheduler.Api.OpenApi;
 using Scheduler.Application.Booking;
 using Scheduler.Infrastructure;
 using Scheduler.Infrastructure.Persistence;
@@ -11,7 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddObservability();
 builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi();
+builder.Services.AddSchedulerOpenApi(builder.Environment);
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // Composition root: use cases, the allocation strategy and the clock (domain never reads the time itself).
@@ -34,7 +34,7 @@ app.UseStatusCodePages();
 app.MapOpenApi();
 if (app.Environment.IsDevelopment())
 {
-    app.MapScalarApiReference();
+    app.MapSchedulerApiReference();
 }
 
 // Liveness: process is up. Readiness: PostgreSQL is reachable.

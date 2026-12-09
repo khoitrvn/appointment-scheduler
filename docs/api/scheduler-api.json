@@ -103,7 +103,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "ApiKey": [ ]
+          }
+        ]
       }
     },
     "/api/v1/dealerships/{dealershipId}/appointments/{appointmentId}": {
@@ -164,7 +169,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "ApiKey": [ ]
+          }
+        ]
       }
     }
   },
@@ -378,6 +388,14 @@
             "format": "date-time"
           }
         }
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "description": "API key of the calling application.",
+        "name": "X-Api-Key",
+        "in": "header"
       }
     }
   },
