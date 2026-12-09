@@ -74,6 +74,121 @@ flowchart LR
 
 All instants are stored in UTC (`timestamptz`). Local time is used only to read OpeningHours, in the Dealership's IANA time zone.
 
+### Entity-relationship diagram
+
+The columns are taken from the EF Core migration `InitialSchema`.
+
+```mermaid
+erDiagram
+  dealership ||--o{ service_bay : has
+  dealership ||--o{ technician : has
+  dealership ||--o{ customer : has
+  customer ||--o{ vehicle : owns
+  service_type ||--o{ service_type_required_skill : "RequiredSkills"
+  skill ||--o{ service_type_required_skill : ""
+  skill ||--o{ technician_skill : ""
+  service_bay ||--o{ service_bay_supported_type : "SupportedServiceTypes"
+  service_type ||--o{ service_bay_supported_type : ""
+  technician ||--o{ technician_skill : "has Skill"
+  technician ||--o{ shift : "works in"
+  appointment }o--|| dealership : ""
+  appointment }o--|| customer : ""
+  appointment }o--|| vehicle : ""
+  appointment }o--|| service_type : ""
+  appointment }o--|| service_bay : "Allocation"
+  appointment }o--|| technician : "Allocation"
+  idempotency_record |o--|| appointment : "result of the key"
+
+  dealership {
+    uuid id PK
+    text name
+    text timezone "IANA, e.g. Europe/London"
+    jsonb opening_hours "OpeningHours value object"
+    text allocation_policy "default BestFit"
+  }
+  service_type {
+    uuid id PK
+    text code UK
+    interval standard_duration
+  }
+  skill {
+    text code PK
+    text name
+  }
+  service_type_required_skill {
+    uuid service_type_id PK, FK
+    text skill_code PK, FK
+  }
+  service_bay {
+    uuid id PK
+    uuid dealership_id FK
+    text name
+  }
+  service_bay_supported_type {
+    uuid service_bay_id PK, FK
+    uuid service_type_id PK, FK
+  }
+  technician {
+    uuid id PK
+    uuid dealership_id FK
+    text name
+  }
+  technician_skill {
+    uuid technician_id PK, FK
+    text skill_code PK, FK
+  }
+  shift {
+    bigint id PK
+    uuid technician_id FK
+    timestamptz starts_at
+    timestamptz ends_at
+  }
+  customer {
+    uuid id PK
+    uuid dealership_id FK
+  }
+  vehicle {
+    uuid id PK
+    uuid dealership_id FK
+    uuid customer_id FK
+    varchar17 vin
+  }
+  appointment {
+    uuid id PK
+    uuid dealership_id FK
+    uuid customer_id FK
+    uuid vehicle_id FK
+    uuid service_type_id FK
+    uuid service_bay_id FK "EXCLUDE no overlap"
+    uuid technician_id FK "EXCLUDE no overlap"
+    timestamptz service_start "ServiceWindow [start, end)"
+    timestamptz service_end
+    timestamptz created_at
+  }
+  idempotency_record {
+    uuid dealership_id PK
+    uuid idempotency_key PK
+    text request_hash
+    uuid appointment_id FK
+    timestamptz created_at
+  }
+  outbox_message {
+    uuid id PK
+    text type "AppointmentBooked"
+    jsonb payload
+    timestamptz occurred_at
+    timestamptz published_at "null until relayed"
+  }
+```
+
+- **Workshop configuration** (seeded): `dealership` is the root and holds OpeningHours; bays and technicians belong to one Dealership.
+- **Capability:** two many-to-many tables. `service_bay_supported_type` links a bay to the ServiceTypes it can do; `technician_skill` and `service_type_required_skill` match a technician to a ServiceType through the `skill` catalogue. The catalogue exists only so a foreign key catches a mistyped skill code, which would otherwise silently refuse every booking with `NO_QUALIFIED_TECHNICIAN`.
+- **Availability:** OpeningHours (on `dealership`) bounds the bays, `shift` bounds the technicians.
+- **`appointment`** is the only business table the service writes. `idempotency_record` and `outbox_message` are written in the same transaction; `outbox_message` has no foreign key, its payload carries the appointment id.
+- **Safety net:** three `EXCLUDE USING gist` constraints on `appointment` (bay, technician, vehicle, each with `tstzrange(service_start, service_end, '[)')`), see [section 3](#3-data-flow). Indexes on `(service_bay_id | technician_id | vehicle_id | dealership_id, service_start)` and `shift (technician_id, starts_at)` serve the one-day load of the aggregate.
+
+### Tables
+
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | `dealership` | `id`, `name`, `timezone`, `opening_hours` (`jsonb`), `allocation_policy` (default `BestFit`) | OpeningHours is a value object: one open–close window per weekday, closed days are `null` and come only from configuration, e.g. `{"Mon": ["08:00","17:00"], …, "Sun": null}` |
@@ -82,7 +197,7 @@ All instants are stored in UTC (`timestamptz`). Local time is used only to read 
 | `service_type_required_skill` | `service_type_id`, `skill_code` | RequiredSkills |
 | `service_bay`, `service_bay_supported_type` | bay `id`, `dealership_id`, `name`; supported service types | SupportedServiceTypes |
 | `technician`, `technician_skill`, `shift` | technician, skills, shifts as UTC ranges | |
-| `customer`, `vehicle` | ids, `dealership_id`, `vin` | References only, no personal data (A3) |
+| `customer`, `vehicle` | ids, `dealership_id`; vehicle also `customer_id`, `vin` | References only, no personal data (A3) |
 | `appointment` | `id`, `dealership_id`, `customer_id`, `vehicle_id`, `service_type_id`, `service_bay_id`, `technician_id`, `service_start`, `service_end`, `created_at` | R3. `EXCLUDE USING gist` on bay, technician and vehicle with `tstzrange(start, end, '[)')` |
 | `idempotency_record` | PK (`dealership_id`, `idempotency_key`), `request_hash`, `appointment_id` | Safe retries |
 | `outbox_message` | `id`, `type`, `payload` (`jsonb`), `occurred_at`, `published_at` | `AppointmentBooked`, same transaction as the appointment |
