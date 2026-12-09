@@ -148,7 +148,7 @@ namespace Scheduler.Infrastructure.Persistence.Migrations
                     b.ToTable("dealership", (string)null);
                 });
 
-            modelBuilder.Entity("Scheduler.Infrastructure.Persistence.Rows.IdempotencyRecordRow", b =>
+            modelBuilder.Entity("Scheduler.Infrastructure.Persistence.Rows.IdempotentRequestRow", b =>
                 {
                     b.Property<Guid>("DealershipId")
                         .HasColumnType("uuid")
@@ -158,26 +158,35 @@ namespace Scheduler.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("idempotency_key");
 
-                    b.Property<Guid>("AppointmentId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("appointment_id");
-
                     b.Property<Instant>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<Instant>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("operation");
 
                     b.Property<string>("RequestHash")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("request_hash");
 
+                    b.Property<Guid>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
                     b.HasKey("DealershipId", "IdempotencyKey")
-                        .HasName("pk_idempotency_record");
+                        .HasName("pk_idempotent_request");
 
-                    b.HasIndex("AppointmentId")
-                        .HasDatabaseName("ix_idempotency_record_appointment_id");
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("ix_idempotent_request_expires_at");
 
-                    b.ToTable("idempotency_record", (string)null);
+                    b.ToTable("idempotent_request", (string)null);
                 });
 
             modelBuilder.Entity("Scheduler.Infrastructure.Persistence.Rows.OutboxMessageRow", b =>
@@ -484,16 +493,6 @@ namespace Scheduler.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_customer_dealerships_dealership_id");
-                });
-
-            modelBuilder.Entity("Scheduler.Infrastructure.Persistence.Rows.IdempotencyRecordRow", b =>
-                {
-                    b.HasOne("Scheduler.Infrastructure.Persistence.Rows.AppointmentRow", null)
-                        .WithMany()
-                        .HasForeignKey("AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("fk_idempotency_record_appointment_appointment_id");
                 });
 
             modelBuilder.Entity("Scheduler.Infrastructure.Persistence.Rows.ServiceBayRow", b =>

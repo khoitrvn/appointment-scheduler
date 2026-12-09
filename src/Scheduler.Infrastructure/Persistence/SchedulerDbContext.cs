@@ -18,7 +18,7 @@ public sealed class SchedulerDbContext(DbContextOptions<SchedulerDbContext> opti
     public DbSet<CustomerRow> Customers => Set<CustomerRow>();
     public DbSet<VehicleRow> Vehicles => Set<VehicleRow>();
     public DbSet<AppointmentRow> Appointments => Set<AppointmentRow>();
-    public DbSet<IdempotencyRecordRow> IdempotencyRecords => Set<IdempotencyRecordRow>();
+    public DbSet<IdempotentRequestRow> IdempotentRequests => Set<IdempotentRequestRow>();
     public DbSet<OutboxMessageRow> OutboxMessages => Set<OutboxMessageRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

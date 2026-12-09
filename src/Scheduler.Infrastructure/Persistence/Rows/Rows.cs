@@ -95,13 +95,15 @@ public sealed class AppointmentRow
     public Instant CreatedAt { get; set; }
 }
 
-public sealed class IdempotencyRecordRow
+public sealed class IdempotentRequestRow
 {
     public Guid DealershipId { get; set; }
     public Guid IdempotencyKey { get; set; }
+    public string Operation { get; set; } = "";
     public string RequestHash { get; set; } = "";
-    public Guid AppointmentId { get; set; }
+    public Guid ResourceId { get; set; }
     public Instant CreatedAt { get; set; }
+    public Instant ExpiresAt { get; set; }
 }
 
 public sealed class OutboxMessageRow

@@ -44,13 +44,41 @@ public interface IWorkshopScheduleRepository
     Task SaveAsync(WorkshopSchedule schedule, CancellationToken cancellationToken);
 }
 
-/// <summary>Result of an earlier successful booking, stored per (Dealership, IdempotencyKey).</summary>
-public sealed record IdempotencyRecord(Guid DealershipId, Guid IdempotencyKey, string RequestHash, Guid AppointmentId, Instant CreatedAt);
+/// <summary>
+/// A write request already answered, keyed by (Dealership, IdempotencyKey) as in Stripe's idempotent requests:
+/// which operation it was, a hash of its content and the resource it created. A key is kept for
+/// <see cref="Retention"/>; after that it is forgotten and may be used again.
+/// </summary>
+public sealed record IdempotentRequest(
+    Guid DealershipId,
+    Guid IdempotencyKey,
+    string Operation,
+    string RequestHash,
+    Guid ResourceId,
+    Instant CreatedAt,
+    Instant ExpiresAt)
+{
+    /// <summary>Retries happen within minutes or hours; 24 hours matches Stripe.</summary>
+    public static readonly Duration Retention = Duration.FromHours(24);
+
+    public bool IsExpiredAt(Instant now) => now >= ExpiresAt;
+
+    /// <summary>Same operation and same content: a retry. Anything else under the same key is a misuse of the key.</summary>
+    public bool IsRetryOf(string operation, string requestHash) => Operation == operation && RequestHash == requestHash;
+}
 
 public interface IIdempotencyStore
 {
-    Task<IdempotencyRecord?> FindAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken);
-    Task AddAsync(IdempotencyRecord record, CancellationToken cancellationToken);
+    Task<IdempotentRequest?> FindAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken);
+
+    /// <summary>Stages the request in the current transaction.</summary>
+    Task AddAsync(IdempotentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Deletes an expired key inside the current transaction, so the same key can be stored again.</summary>
+    Task RemoveAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken);
+
+    /// <summary>Deletes up to <paramref name="batchSize"/> keys expired at <paramref name="now"/>; returns how many.</summary>
+    Task<int> DeleteExpiredAsync(Instant now, int batchSize, CancellationToken cancellationToken);
 }
 
 /// <summary>Read model of an Appointment as the API returns it.</summary>

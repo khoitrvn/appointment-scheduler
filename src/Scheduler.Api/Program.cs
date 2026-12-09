@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using NodaTime;
+using Scheduler.Api.Background;
 using Scheduler.Api.Endpoints;
 using Scheduler.Api.Observability;
 using Scheduler.Api.OpenApi;
 using Scheduler.Application.Booking;
+using Scheduler.Application.Idempotency;
 using Scheduler.Infrastructure;
 using Scheduler.Infrastructure.Persistence;
 
@@ -19,6 +21,8 @@ builder.Services.AddSingleton<IClock>(SystemClock.Instance);
 builder.Services.AddSingleton<IAllocationPolicyProvider, AllocationPolicyProvider>();
 builder.Services.AddScoped<BookAppointmentHandler>();
 builder.Services.AddScoped<GetAppointmentHandler>();
+builder.Services.AddScoped<PurgeExpiredIdempotentRequestsHandler>();
+builder.Services.AddHostedService<IdempotencyCleanupWorker>();
 
 var app = builder.Build();
 

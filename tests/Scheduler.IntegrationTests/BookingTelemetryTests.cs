@@ -11,6 +11,7 @@ namespace Scheduler.IntegrationTests;
 /// The business metrics promised in docs/design/system-design.md, section 5 are emitted by a real booking.
 /// Also proves the Development demo seed works, since it books against the demo dealership.
 /// </summary>
+[Collection(MeterSensitive.Name)]
 public sealed class BookingTelemetryTests(SchedulerApiFactory factory) : IClassFixture<SchedulerApiFactory>
 {
     [Fact]

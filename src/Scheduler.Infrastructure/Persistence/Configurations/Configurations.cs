@@ -148,14 +148,16 @@ internal sealed class AppointmentConfiguration : IEntityTypeConfiguration<Appoin
     }
 }
 
-internal sealed class IdempotencyRecordConfiguration : IEntityTypeConfiguration<IdempotencyRecordRow>
+internal sealed class IdempotentRequestConfiguration : IEntityTypeConfiguration<IdempotentRequestRow>
 {
-    public void Configure(EntityTypeBuilder<IdempotencyRecordRow> b)
+    public void Configure(EntityTypeBuilder<IdempotentRequestRow> b)
     {
-        b.ToTable("idempotency_record");
+        // Generic across write operations (no foreign key: resource_id may point to any resource type).
+        b.ToTable("idempotent_request");
         b.HasKey(x => new { x.DealershipId, x.IdempotencyKey });
+        b.Property(x => x.Operation).IsRequired();
         b.Property(x => x.RequestHash).IsRequired();
-        b.HasOne<AppointmentRow>().WithMany().HasForeignKey(x => x.AppointmentId);
+        b.HasIndex(x => x.ExpiresAt);
     }
 }
 

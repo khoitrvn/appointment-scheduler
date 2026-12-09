@@ -164,22 +164,36 @@ internal sealed class WorkshopScheduleRepository(SchedulerDbContext db) : IWorks
 
 internal sealed class IdempotencyStore(SchedulerDbContext db) : IIdempotencyStore
 {
-    public async Task<IdempotencyRecord?> FindAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken)
+    public async Task<IdempotentRequest?> FindAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken)
     {
-        var row = await db.IdempotencyRecords.AsNoTracking()
+        var row = await db.IdempotentRequests.AsNoTracking()
             .SingleOrDefaultAsync(x => x.DealershipId == dealershipId && x.IdempotencyKey == idempotencyKey, cancellationToken);
-        return row is null ? null : new IdempotencyRecord(row.DealershipId, row.IdempotencyKey, row.RequestHash, row.AppointmentId, row.CreatedAt);
+        return row is null
+            ? null
+            : new IdempotentRequest(row.DealershipId, row.IdempotencyKey, row.Operation, row.RequestHash, row.ResourceId, row.CreatedAt, row.ExpiresAt);
     }
 
-    public Task AddAsync(IdempotencyRecord record, CancellationToken cancellationToken)
+    public Task AddAsync(IdempotentRequest request, CancellationToken cancellationToken)
     {
-        db.IdempotencyRecords.Add(new IdempotencyRecordRow
+        db.IdempotentRequests.Add(new IdempotentRequestRow
         {
-            DealershipId = record.DealershipId, IdempotencyKey = record.IdempotencyKey, RequestHash = record.RequestHash,
-            AppointmentId = record.AppointmentId, CreatedAt = record.CreatedAt,
+            DealershipId = request.DealershipId, IdempotencyKey = request.IdempotencyKey, Operation = request.Operation,
+            RequestHash = request.RequestHash, ResourceId = request.ResourceId, CreatedAt = request.CreatedAt, ExpiresAt = request.ExpiresAt,
         });
         return Task.CompletedTask;
     }
+
+    public Task RemoveAsync(Guid dealershipId, Guid idempotencyKey, CancellationToken cancellationToken) =>
+        db.IdempotentRequests
+            .Where(x => x.DealershipId == dealershipId && x.IdempotencyKey == idempotencyKey)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    public Task<int> DeleteExpiredAsync(Instant now, int batchSize, CancellationToken cancellationToken) =>
+        db.IdempotentRequests
+            .Where(x => x.ExpiresAt <= now)
+            .OrderBy(x => x.ExpiresAt)
+            .Take(batchSize)
+            .ExecuteDeleteAsync(cancellationToken);
 }
 
 internal sealed class AppointmentReader(SchedulerDbContext db) : IAppointmentReader

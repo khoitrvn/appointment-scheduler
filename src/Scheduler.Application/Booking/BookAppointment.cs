@@ -90,12 +90,20 @@ public sealed partial class BookAppointmentHandler(
 
         // 2. Idempotency under the lock, before the schedule: a retry returns the original answer
         //    even if its own booking has filled the slot since (BR-10).
+        //    An expired key is forgotten: removed here and treated as a new request.
+        var now = clock.GetCurrentInstant();
         var requestHash = Hash(command);
         var previous = await idempotency.FindAsync(command.DealershipId, command.IdempotencyKey, cancellationToken);
+        if (previous is not null && previous.IsExpiredAt(now))
+        {
+            await idempotency.RemoveAsync(command.DealershipId, command.IdempotencyKey, cancellationToken);
+            previous = null;
+        }
+
         if (previous is not null)
         {
-            return previous.RequestHash == requestHash
-                ? new BookAppointmentResult(await appointments.FindAsync(command.DealershipId, previous.AppointmentId, cancellationToken), Replayed: true)
+            return previous.IsRetryOf(Operation, requestHash)
+                ? new BookAppointmentResult(await appointments.FindAsync(command.DealershipId, previous.ResourceId, cancellationToken), Replayed: true)
                 : new BookAppointmentResult(Failure: BookingFailure.IdempotencyKeyReused);
         }
 
@@ -124,7 +132,6 @@ public sealed partial class BookAppointmentHandler(
             schedule = await schedules.LoadAsync(dealership, day, policies.Resolve(dealership.AllocationPolicy), cancellationToken);
         }
 
-        var now = clock.GetCurrentInstant();
         BookingResult result;
         using (SchedulerTelemetry.ActivitySource.StartActivity("EvaluateAvailability"))
         {
@@ -142,7 +149,9 @@ public sealed partial class BookAppointmentHandler(
         {
             await schedules.SaveAsync(schedule, cancellationToken);
             await idempotency.AddAsync(
-                new IdempotencyRecord(command.DealershipId, command.IdempotencyKey, requestHash, result.Appointment!.Id, now),
+                new IdempotentRequest(
+                    command.DealershipId, command.IdempotencyKey, Operation, requestHash, result.Appointment!.Id,
+                    now, now + IdempotentRequest.Retention),
                 cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -169,6 +178,9 @@ public sealed partial class BookAppointmentHandler(
         ILogger logger, Guid dealershipId, Guid serviceTypeId, string outcome, string reason, Guid? appointmentId, bool idempotentReplay, double durationMs);
 
     /// <summary>SHA-256 of the request content (not the key), to tell a retry from a different request.</summary>
+    /// <summary>Operation name stored with the key, so one key cannot be replayed against another endpoint.</summary>
+    public const string Operation = "BookAppointment";
+
     private static string Hash(BookAppointmentCommand c)
     {
         var canonical = string.Join('|',

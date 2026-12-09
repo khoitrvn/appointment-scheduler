@@ -9,7 +9,7 @@ It is kept up to date with the code.
 | --- | --- | --- |
 | R1 | "A user can request an appointment … for a specific vehicle at a desired time" | `POST /api/v1/dealerships/{id}/appointments` |
 | R2 | "Check for the availability of both a ServiceBay and a qualified Technician for the entire service duration" | `WorkshopSchedule.Book` (domain), serialised by a per-Dealership lock |
-| R3 | "Persist the appointment, associating the customer, vehicle, technician, and service bay" | `appointment` table, written in one transaction with the outbox and idempotency record |
+| R3 | "Persist the appointment, associating the customer, vehicle, technician, and service bay" | `appointment` table, written in one transaction with the outbox and the idempotent request |
 
 Items that are not in the brief are marked **[Extension]**. Part 2 is the **backend**: REST API + PostgreSQL; the client is mocked with the OpenAPI document, Scalar UI, an `.http` file and cURL.
 
@@ -37,7 +37,7 @@ flowchart LR
     INF -. implements ports of .-> APP
   end
 
-  DB[("PostgreSQL<br/>seeded master data, appointment,<br/>idempotency_record, outbox_message")]
+  DB[("PostgreSQL<br/>seeded master data, appointment,<br/>idempotent_request, outbox_message")]
   RELAY["Outbox relay + message broker<br/>[Extension, not built]"]
   OTEL["OpenTelemetry (OTLP)<br/>Aspire Dashboard locally"]
 
@@ -97,7 +97,6 @@ erDiagram
   appointment }o--|| service_type : ""
   appointment }o--|| service_bay : "Allocation"
   appointment }o--|| technician : "Allocation"
-  idempotency_record |o--|| appointment : "result of the key"
 
   dealership {
     uuid id PK
@@ -165,12 +164,14 @@ erDiagram
     timestamptz service_end
     timestamptz created_at
   }
-  idempotency_record {
+  idempotent_request {
     uuid dealership_id PK
     uuid idempotency_key PK
+    text operation "e.g. BookAppointment"
     text request_hash
-    uuid appointment_id FK
+    uuid resource_id "id of what was created"
     timestamptz created_at
+    timestamptz expires_at "created_at + 24 h"
   }
   outbox_message {
     uuid id PK
@@ -184,7 +185,7 @@ erDiagram
 - **Workshop configuration** (seeded): `dealership` is the root and holds OpeningHours; bays and technicians belong to one Dealership.
 - **Capability:** two many-to-many tables. `service_bay_supported_type` links a bay to the ServiceTypes it can do; `technician_skill` and `service_type_required_skill` match a technician to a ServiceType through the `skill` catalogue. The catalogue exists only so a foreign key catches a mistyped skill code, which would otherwise silently refuse every booking with `NO_QUALIFIED_TECHNICIAN`.
 - **Availability:** OpeningHours (on `dealership`) bounds the bays, `shift` bounds the technicians.
-- **`appointment`** is the only business table the service writes. `idempotency_record` and `outbox_message` are written in the same transaction; `outbox_message` has no foreign key, its payload carries the appointment id.
+- **`appointment`** is the only business table the service writes. `idempotent_request` and `outbox_message` are written in the same transaction. Neither has a foreign key: the outbox payload and `resource_id` carry the appointment id, so the idempotency table serves any future write operation, not only booking.
 - **Safety net:** three `EXCLUDE USING gist` constraints on `appointment` (bay, technician, vehicle, each with `tstzrange(service_start, service_end, '[)')`), see [section 3](#3-data-flow). Indexes on `(service_bay_id | technician_id | vehicle_id | dealership_id, service_start)` and `shift (technician_id, starts_at)` serve the one-day load of the aggregate.
 
 ### Tables
@@ -199,7 +200,7 @@ erDiagram
 | `technician`, `technician_skill`, `shift` | technician, skills, shifts as UTC ranges | |
 | `customer`, `vehicle` | ids, `dealership_id`; vehicle also `customer_id`, `vin` | References only, no personal data (A3) |
 | `appointment` | `id`, `dealership_id`, `customer_id`, `vehicle_id`, `service_type_id`, `service_bay_id`, `technician_id`, `service_start`, `service_end`, `created_at` | R3. `EXCLUDE USING gist` on bay, technician and vehicle with `tstzrange(start, end, '[)')` |
-| `idempotency_record` | PK (`dealership_id`, `idempotency_key`), `request_hash`, `appointment_id` | Safe retries |
+| `idempotent_request` | PK (`dealership_id`, `idempotency_key`), `operation`, `request_hash`, `resource_id`, `expires_at` | Safe retries. A key is kept 24 h; after that it is forgotten and a request with it is treated as new. A background job deletes expired rows in batches of 1,000 every hour (index on `expires_at`) |
 | `outbox_message` | `id`, `type`, `payload` (`jsonb`), `occurred_at`, `published_at` | `AppointmentBooked`, same transaction as the appointment |
 
 ### API
@@ -275,14 +276,14 @@ sequenceDiagram
   H->>I: begin unit of work
   H->>I: acquire Dealership lock
   I->>DB: SELECT … FOR UPDATE (waits if another booking holds it)
-  H->>I: find idempotency record
+  H->>I: find idempotent request (expired → forget it)
   alt key already used
-    H-->>C: same request → original 201 (Idempotent-Replayed) / different → 422
+    H-->>C: same operation + body → original 201 (Idempotent-Replayed) / different → 422
   end
   H->>I: load service type, customer, vehicle, bays, technicians, shifts, the day's appointments
   H->>S: Book(request, now)
   S-->>H: Appointment + AppointmentBooked, or RejectionReason
-  H->>I: save appointment + outbox_message + idempotency_record
+  H->>I: save appointment + outbox_message + idempotent_request
   H->>I: commit (releases the lock)
   H-->>C: 201 / 409 / 422
 ```
@@ -316,7 +317,7 @@ Keyloop is stack-agnostic, so the criteria were: (1) prove the schedule is corre
 | --- | --- | --- | --- |
 | Language, runtime | **C# / .NET 10 (LTS)** | Author's strongest stack (6+ years); LTS; fast async I/O | Java/Spring, Node.js |
 | Web API | **ASP.NET Core Minimal APIs** | Little ceremony for two endpoints; built-in OpenAPI, Problem Details, health checks | MVC controllers |
-| Database | **PostgreSQL 18** | ACID transaction around lock + read + write; relational data; `jsonb` for OpeningHours; `EXCLUDE` constraints; light Docker image for compose and Testcontainers; managed on every cloud. One instance carries the design load for 20,000 Dealerships | SQL Server (same design with `UPDLOCK`, but no range `EXCLUDE` constraint). **NoSQL (e.g. MongoDB, which the author has run in production):** a document per Dealership-day matching the `WorkshopSchedule` aggregate, updated with a version check, could also prevent double-booking. Not chosen: the data is relational (skills, bay capabilities, foreign keys catch bad codes), a booking writes appointment, idempotency record and outbox atomically, there is no database-level range-overlap guard, and its main strength, scale-out writes, is not needed at ~340 bookings/s |
+| Database | **PostgreSQL 18** | ACID transaction around lock + read + write; relational data; `jsonb` for OpeningHours; `EXCLUDE` constraints; light Docker image for compose and Testcontainers; managed on every cloud. One instance carries the design load for 20,000 Dealerships | SQL Server (same design with `UPDLOCK`, but no range `EXCLUDE` constraint). **NoSQL (e.g. MongoDB, which the author has run in production):** a document per Dealership-day matching the `WorkshopSchedule` aggregate, updated with a version check, could also prevent double-booking. Not chosen: the data is relational (skills, bay capabilities, foreign keys catch bad codes), a booking writes appointment, idempotent request and outbox atomically, there is no database-level range-overlap guard, and its main strength, scale-out writes, is not needed at ~340 bookings/s |
 | Data access | **EF Core 10 + Npgsql** | Versioned migrations, LINQ, unit of work via `DbContext`; the lock is the one raw SQL line | Dapper |
 | Time | **NodaTime** | Local OpeningHours → UTC correctly on DST days; `IClock` makes time testable | `DateTime` + `TimeZoneInfo` |
 | API contract | **OpenAPI** generated at build + **Scalar** UI + `.http` file | Mock client allowed by the brief; contract committed and drift-checked | Swashbuckle |
@@ -405,7 +406,7 @@ The brief asks to document assumptions where it is unclear.
 | A8 | Book exactly at DesiredStartTime; no alternative-slot search, no holds, no overbooking | Add a slot search API |
 | A9 | Master data (Dealership, bays, technicians, skills, shifts, service types, customers, vehicles) is seeded | Sync from the DMS through events |
 | T1 | One PostgreSQL primary carries the load for 20,000 Dealerships | Shard by `dealership_id` |
-| T2 | Clients generate one `Idempotency-Key` per booking intent | Rely on the vehicle-overlap rule only |
+| T2 | Clients generate one `Idempotency-Key` per booking intent and retry within 24 h | Rely on the vehicle-overlap rule only; longer retention |
 | T3 | Events are delivered at least once; consumers de-duplicate by event id | Broker with stronger guarantees |
 
 **Out of scope, considered on purpose:** cancel, reschedule, check-in, no-show handling; slot search and holds; technician leave, bay maintenance, lunch breaks; several services per appointment; customer and master data management; reminders, repair orders, payments; events other than `AppointmentBooked`.
@@ -418,7 +419,7 @@ The brief asks to document assumptions where it is unclear.
 | --- | --- | --- |
 | **Scalability** | Stateless replicas; every row carries `dealership_id` | Shard PostgreSQL by `dealership_id` (no cross-Dealership transaction exists); PgBouncer; monthly partitions of `appointment` |
 | **Performance** | One booking ≈ lock + one read of the day + one transaction; allocation in memory on a small set; indexes on resource + start time. Estimated lock hold ~10–20 ms, end-to-end ~20–50 ms | Cache master data per Dealership; push candidate filtering to SQL for very large workshops; measure with k6 first |
-| **Reliability** | Per-Dealership lock, exclusion constraints, idempotency keys, transactional outbox, health checks | Multi-AZ PostgreSQL, outbox relay to a real broker, `lock_timeout` → 503 + `Retry-After` |
+| **Reliability** | Per-Dealership lock, exclusion constraints, idempotency keys kept 24 h and purged in batches (the table stays small), transactional outbox, health checks | Multi-AZ PostgreSQL, outbox relay to a real broker, `lock_timeout` → 503 + `Retry-After` |
 | **Maintainability** | Clean Architecture enforced by tests; pure domain with 31 unit tests; names from the ubiquitous language; AllocationPolicy is a strategy | More policies (PreserveScarceSkills, BalanceLoad) per Dealership without touching the rest |
 | **Observability** | See section 5 | Outbox lag gauge once the relay exists |
 
