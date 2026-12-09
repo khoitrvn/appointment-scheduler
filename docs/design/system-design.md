@@ -363,13 +363,29 @@ No double-booking alert is needed: the lock makes it impossible in the booking p
 
 ## 6. GenAI in the design phase
 
-> **[To be written by the author.]** This section must describe what actually happened, in the author's own words. The running log is [docs/ai-log.md](../ai-log.md). Suggested structure:
->
-> - **Tools used** and for what.
-> - **Strategy:** what the AI produced quickly and which decisions the author made (scope cut to the three requirements, ubiquitous language as the shared vocabulary for docs, code, tests and prompts, lock mechanism chosen from business analysis).
-> - **How AI output was verified:** traceability to the brief, sources for company facts, plain-language acceptance scenarios approved before code, concurrency tests on real PostgreSQL, architecture tests in CI.
-> - **One concrete example** where the AI was wrong or over-designed and how it was caught.
-> - **Lessons learned.**
+**Tool:** Claude Code, used as a research and drafting partner for the business analysis and this design, and later as the implementing agent.
+
+**Strategy: the AI goes fast, I make the decisions.**
+
+| Step | What the AI did | What I decided |
+| --- | --- | --- |
+| 1. Anchor on the brief | Copied the brief verbatim | Everything must trace to the three core requirements; anything else is marked [Extension] |
+| 2. Business before technology | Researched dealership workshops, manual-booking pain points and Keyloop's service products, with sources | Approved the business analysis before any technical discussion |
+| 3. Ubiquitous language | Proposed a glossary | Made it the single vocabulary for docs, code, API, tests and prompts |
+| 4. Scope | First draft was broad (cancel, reschedule, slot search, bay types) | Cut to the booking action only; the rest is listed as out of scope |
+| 5. Correctness | Listed idempotency and duplicate-prevention options | Client-supplied Idempotency-Key instead of a natural key; one vehicle cannot have overlapping appointments; double-booking must be impossible at the database level |
+| 6. Architecture | Drafted this design and compared eight race-protection mechanisms | Rejected the first proposal (exclusion constraints as the main mechanism) in favour of a pessimistic lock per Dealership, based on the contention analysis in section 3; required strict DDD and Clean Architecture |
+
+**How the AI output was verified**
+- **Traceability:** every requirement, rule and scenario points to a sentence of the brief or a named assumption (A1–A9, T1–T3). What could not be traced was cut or marked [Extension].
+- **Sources for company facts:** statements about Keyloop products needed a link; inferences were written as hypotheses to ask about, not as facts.
+- **Scenarios before code:** business rules became plain-language acceptance scenarios that I reviewed and approved before implementation, so the code is judged by tests I own.
+- **Real database:** concurrency is tested on PostgreSQL, not on a fake, because "check, then insert" looks right and fails under a race.
+
+**Lessons**
+- AI is strongest at breadth (options, edge cases, domain research) and tends to over-design by default; keeping the scope is the human's job.
+- A shared vocabulary is the cheapest way to keep an agent consistent across many sessions.
+- AI comparisons can stay anchored to an early choice; asking it to re-argue from the business numbers changed the concurrency design.
 
 ---
 

@@ -3,7 +3,7 @@
 Plain-language scenarios for the Unified Service Scheduler. Each scenario is an automated test that calls the real API and database, so these files are both the spec and the proof.
 
 - Every scenario is tagged with the core requirement of the brief it proves: `@R1` booking request, `@R2` availability check (bay and qualified technician for the whole service), `@R3` confirmed, persisted appointment.
-- Business cases also carry their id, `@S-01` … `@S-16` (listed in `docs/progress.md`).
+- Business cases also carry their id, `@S-01` … `@S-16`.
 - Unless a scenario says otherwise, bookings are for **Monday 7 January 2030** and every time is **the dealership's local time**.
 
 ## Why a booking can be refused

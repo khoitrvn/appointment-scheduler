@@ -36,4 +36,3 @@ The design lives in `docs/design/system-design.md` (scope, assumptions, data mod
 - `StepDefinitions/` and `Harness/` (seed SQL, HTTP client) may change when the schema or auth changes, but must not weaken what a step checks. Call out any change there in your summary.
 - A feature is done when its acceptance test is green. Add focused domain unit tests (`Scheduler.Domain.Tests`) named after scenario ids as you build the domain.
 - Report evidence: the command you ran and its output, not "all tests pass".
-- Update `docs/progress.md` when a scenario turns green.
