@@ -9,17 +9,19 @@ open http://localhost:8080/scalar     # try the API in the browser (API key: dev
 
 | Document | What it is |
 | --- | --- |
-| This README | The submission in one place: problem, design, AI collaboration, demo, learnings. Setup details in the [Appendix](#appendix-a-setup-run-and-test) |
+| This README | The submission in one place: problem, design, AI collaboration, demo, learnings and challenges. Setup details in the [Appendix](#appendix-a-setup-run-and-test) |
 | [docs/design/system-design.md](docs/design/system-design.md) | Part 1: System Design Document (architecture, data model, data flow, technologies, observability, assumptions) |
 | [tests/Scheduler.AcceptanceTests/Features](tests/Scheduler.AcceptanceTests/Features/README.md) | 35 plain-language acceptance scenarios, run against the real API and PostgreSQL |
 
-**Contents:** [1 The problem](#1-the-problem) · [2 Design highlights](#2-design-highlights) · [3 AI Collaboration Narrative](#3-ai-collaboration-narrative) · [4 Demo walkthrough](#4-demo-walkthrough) · [5 Learnings and next steps](#5-learnings-and-next-steps) · [Appendix A: setup, run and test](#appendix-a-setup-run-and-test) · [Appendix B: repository layout](#appendix-b-repository-layout)
+**Contents:** [1 The problem](#1-the-problem) · [2 Design highlights](#2-design-highlights) · [3 AI Collaboration Narrative](#3-ai-collaboration-narrative) · [4 Demo walkthrough](#4-demo-walkthrough) · [5 What I learned and challenges I faced](#5-what-i-learned-and-challenges-i-faced) · [Appendix A: setup, run and test](#appendix-a-setup-run-and-test) · [Appendix B: repository layout](#appendix-b-repository-layout)
 
 ---
 
 ## 1. The problem
 
-A dealership workshop sells hours of bays and technicians. Booked by hand, a slot can be promised twice, or promised to a technician without the right skill. The goal of this service: **every confirmed appointment is a promise the workshop can keep.**
+Aftersales is a dealership's main profit source (about 49% of gross profit from 12% of revenue, [Keyloop](https://keyloop.com/blog/industry-insights/vehicle-service-and-workshop-scheduling-tools-for-every-dealer)). The workshop sells technician hours, so an idle bay hour is revenue lost for good, and an appointment the workshop cannot honour is a customer let down. Booked by phone or spreadsheet, nobody can be sure a slot really has a free bay **and** a technician with the right skill. Customers increasingly book online (45% outside business hours, [Keyloop](https://keyloop.com/blog/industry-insights/how-to-reduce-workshop-no-shows-and-improve-service-scheduling-efficiency-at-your-dealership)), and dealers' top complaint about online booking tools is the lack of live workshop availability ([Keyloop webinar](https://keyloop.com/blog/retailers/keyloop-transforming-aftersales-service-booking-webinar-summary)).
+
+The goal of this service: **every confirmed appointment is a promise the workshop can keep.** Three things make that hard: two resources (a bay and a qualified technician) must be free at once; many people can try to book the same slot at the same moment; and time itself (durations, opening hours, shifts, the dealership's time zone and daylight-saving changes).
 
 The brief's three core requirements, and where each is met:
 
@@ -108,17 +110,19 @@ Demo data: *Bay 1* does Periodic Service; *Bay 2 (EV)* does Periodic Service and
 
 Refusals are RFC 9457 Problem Details with a machine-readable `reason`. **422** = the request can never succeed as sent; **409** = valid, but clashes with the current schedule (try another time).
 
-## 5. Learnings and next steps
+## 5. What I learned and challenges I faced
 
-**Trade-offs accepted, knowingly** ([design §8](docs/design/system-design.md#trade-offs-accepted)):
-- Coarse lock per dealership: always correct and simple; bookings of one dealership queue for milliseconds.
-- The day is loaded into memory and decided in the domain: fast pure tests and readable rules; not suited to hundreds of bays per dealership.
-- Seeded master data: a booking depends on no other system; production needs sync from the DMS.
-- Latency figures in the design are estimates, not measurements.
+**Challenge: preventing double-booking.** The AI's first proposal used database exclusion constraints as the main mechanism. Instead of picking the cleverest option, I went back to the business: a dealership has about ten bays and a few dozen bookings a day, and nothing is shared across dealerships, so 20,000 dealerships are 20,000 small, independent contention scopes. That made a pessimistic lock per dealership the simplest mechanism that is always correct; the constraints stayed as a safety net, and `scheduler.lock.wait` tells me when the lock must become finer.
 
-**Next steps:** outbox relay to a real broker; per-dealership API keys (403); a k6 load test to replace the estimates with measurements; then cancel/reschedule on the same aggregate and lock.
+**Challenge: trusting code I did not type.** The agent wrote most of the code, so the risk was plausible code that is subtly wrong (for example "check, then insert", which passes on a fake database). I made correctness explicit before any code existed (approved acceptance scenarios on a real PostgreSQL) and made it impossible for the agent to weaken those checks (locked files, architecture tests, a Stop hook, CI).
 
-**Questions I would ask the business:** do workshops mostly run timed jobs or drop-off; does the existing scheduling product reserve by total labour hours or by a specific bay and technician.
+**What I learned**
+- Working with an AI agent moves my job from writing code to defining what "correct" means and building gates the agent cannot bypass. Breadth is cheap now; judgement is the scarce part.
+- Start from the business numbers, then choose the technology. The same reasoning picked SQL over NoSQL (relational data, one transaction across appointment, idempotency and outbox, a database-level overlap guard, and a load one PostgreSQL handles) and a coarse lock over finer schemes.
+
+**Trade-offs accepted, knowingly** ([design §8](docs/design/system-design.md#trade-offs-accepted)): a coarse lock (bookings of one dealership queue for milliseconds); the day loaded into memory (not suited to hundreds of bays); seeded master data (production needs sync from the DMS); latency figures are estimates, not measurements.
+
+**Next steps:** outbox relay to a real broker; per-dealership API keys (403); a k6 load test to replace the estimates; then cancel/reschedule on the same aggregate and lock.
 
 ---
 
