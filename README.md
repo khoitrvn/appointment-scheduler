@@ -1,6 +1,6 @@
 # Unified Service Scheduler (Keyloop Scenario A)
 
-Backend service that books a dealership service appointment **only if a ServiceBay that supports the service and a Technician with every required skill are both free for the whole service window**, then stores the confirmed Appointment. REST API on PostgreSQL, .NET 10. Design: [System Design Document](docs/design/system-design.md).
+Backend service that books a dealership service appointment **only if a ServiceBay that supports the service and a Technician with every required skill are both free for the whole service window**, then stores the confirmed Appointment. REST API on PostgreSQL, .NET 10. Design: [System Design Document](docs/design/system-design.md). Video walkthrough: [docs/presentation.md](docs/presentation.md).
 
 ## Build, run and test
 
