@@ -20,8 +20,7 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            },
-            "example": "00000000-0000-0000-0000-000000000001"
+            }
           },
           {
             "name": "Idempotency-Key",
@@ -30,8 +29,7 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            },
-            "example": "d3147497-cfd8-4ba8-915a-e80881d3237b"
+            }
           }
         ],
         "requestBody": {
@@ -39,12 +37,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BookAppointmentRequest"
-              },
-              "example": {
-                "serviceTypeId": "00000000-0000-0000-0001-000000000002",
-                "customerId": "00000000-0000-0000-0002-000000000001",
-                "vehicleId": "00000000-0000-0000-0003-000000000001",
-                "desiredStartTime": "2026-12-14T09:00:00+00:00"
               }
             }
           },
@@ -134,8 +126,7 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            },
-            "example": "00000000-0000-0000-0000-000000000001"
+            }
           },
           {
             "name": "appointmentId",
