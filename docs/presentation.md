@@ -87,7 +87,7 @@ flowchart LR
   PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
 ```
 
-**Use every workshop hour (a business choice, not just code):** a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, a pluggable AllocationPolicy picks one; each dealership can choose its own.
+**Use every workshop hour (a business choice, not just code):** a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, an AllocationPolicy picks one. **Planned from day one as a dealer setting:** `dealership.allocation_policy` (default `BestFit`) is already read on every booking, so offering dealers a new policy means one new class, no schema or API change.
 
 ```mermaid
 flowchart LR

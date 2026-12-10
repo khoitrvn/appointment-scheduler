@@ -29,7 +29,7 @@ What was built and why it helps, what was considered and deferred, and how the d
 | `EXCLUDE` constraints on bay, technician, vehicle | Safety net: even a bug in the code cannot store a double booking |
 | Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
 | `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
-| AllocationPolicy as a strategy, BestFit by default | A technician hour is what the workshop sells: BestFit fills gaps exactly and keeps long free blocks for long jobs, so fewer hours are lost to gaps nobody can book. Each dealership can pick its policy |
+| AllocationPolicy as a strategy, BestFit by default | A technician hour is what the workshop sells: BestFit fills gaps exactly and keeps long free blocks for long jobs, so fewer hours are lost to gaps nobody can book. Already a per-dealership setting (`dealership.allocation_policy`, read on every booking), ready for dealers to configure |
 | Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
 
 | Considered, not built | Why not now |
