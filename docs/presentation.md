@@ -178,14 +178,39 @@ gantt
 **Goal:** honest challenges, and what I take away.
 
 **Challenges**
-- **Double-booking:** the AI proposed database constraints. The business numbers (≈10 bays per dealership, 20,000 independent dealerships, "not a ticket sale") led to a lock per dealership, plus a metric that says when to change it.
-- **Trusting code I did not type:** I defined "correct" first, as scenarios I approved and the agent cannot weaken.
+
+1. **Double-booking:** the agent proposed database constraints; the business numbers said "not a ticket sale".
+
+```mermaid
+flowchart LR
+  AI["Agent: exclusion constraints<br/>as the mechanism"] --> N["Business numbers<br/>~10 bays, ~9 bookings/hour<br/>per dealership"]
+  N --> L["Lock per dealership<br/>constraints as safety net"]
+  L --> M{"p95 lock wait<br/>> 100 ms?"}
+  M -->|no| L
+  M -->|yes| F["Finer locks"]
+```
+
+2. **Trusting code I did not type:** I defined "correct" first, as scenarios I approved and the agent cannot weaken (loop in part 3).
 
 **Achievement:** a production-shaped core, not a demo: race-safe, idempotent with a bounded key store, observable, 35 scenarios green in CI.
 
 **Learnings**
 - With an AI agent, my job is to **define correctness and build the gates**.
 - **Business numbers first, then technology.**
-- **Working code is not finished code:** the idempotency table passed every test, yet grew forever. Ask "what happens in a year?"
+- **Working code is not finished code:** ask "what happens in a year?" of every table.
+
+```mermaid
+flowchart LR
+  subgraph BEFORE["Before: the agent's version, all tests green"]
+    direction TB
+    R1["idempotency_record<br/>foreign key to appointment<br/>booking only"] --> G1["keys kept forever<br/>table grows without limit"]
+  end
+  subgraph AFTER["After: my review against Stripe's model"]
+    direction TB
+    R2["idempotent_request<br/>operation + resource_id<br/>any write API"] --> G2["expires_at = created + 24 h"] --> J["cleanup job<br/>hourly, batches of 1,000"]
+  end
+  BEFORE -->|"what happens in a year?"| AFTER
+```
+
 
 Thank you.
