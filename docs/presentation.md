@@ -87,14 +87,27 @@ flowchart LR
   PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
 ```
 
+**Where this design hits its limits, and the fix for each:**
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart TB
+  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless API instances + one PostgreSQL"]
+  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of API instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
+  L1 --> L2["<b>Limit 2 · ~100,000 dealerships, ~1,700 bookings/s</b><br/>one primary is the ceiling<br/>→ shard by dealership_id; read replicas for GET; monthly partitions"]
+  T -.->|"bigger dealership: unlikely, workshops are buildings"| L3["<b>Limit 3 · one very busy dealership</b><br/>bookings queue on its lock; signal: p95 lock wait > 100 ms<br/>→ lock per bay/technician, then optimistic"]
+  L3 -.-> L4["<b>Limit 4 · hundreds of bays</b><br/>loading the whole day gets slow<br/>→ filter candidates in SQL"]
+```
+
 **Use every workshop hour (a business choice, not just code):** a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, an AllocationPolicy picks one. **Planned from day one as a dealer setting:** `dealership.allocation_policy` (default `BestFit`) is already read on every booking, so offering dealers a new policy means one new class, no schema or API change.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart LR
-  WS["WorkshopSchedule<br/>finds every free, qualified pair"] --> P{{"AllocationPolicy<br/>chosen per dealership"}}
-  P --> BF["BestFit: built, default<br/>fill gaps exactly,<br/>keep long free blocks"]
-  P -.-> PS["PreserveScarceSkills: later<br/>keep EV technicians for EV jobs"]
-  P -.-> BL["BalanceLoad: later<br/>spread work evenly"]
+  WS["WorkshopSchedule<br/>finds every free, qualified<br/>bay + technician pair"] --> P{{"AllocationPolicy<br/>dealer setting<br/>dealership.allocation_policy"}}
+  P --> BF["<b>BestFit</b> · built, default<br/>Goal: sell every hour<br/>Picks the pair whose free time<br/>the job fills most exactly<br/>Ties: the less versatile bay,<br/>the less busy technician"]
+  P -.-> PS["<b>PreserveScarceSkills</b> · later<br/>Goal: never run out of rare skills<br/>Gives a routine job to the technician<br/>with the fewest skills, keeps EV<br/>technicians free for EV jobs<br/>For: dealers short of EV staff"]
+  P -.-> BL["<b>BalanceLoad</b> · later<br/>Goal: fair, sustainable workload<br/>Gives the job to the technician<br/>with the least work that day<br/>For: dealers with overtime or<br/>burnout problems"]
 ```
 
 ```mermaid
