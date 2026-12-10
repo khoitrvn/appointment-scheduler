@@ -234,4 +234,31 @@ flowchart LR
 ```
 
 
+## 6. Recap
+
+**Goal:** what this submission shows, grouped by the brief's evaluation criteria.
+
+**Problem solving and design**
+- [x] Started from the brief, researched Keyloop's dealers, wrote every assumption down (part 1)
+- [x] Found where the load really grows: more dealerships, not bigger workshops (part 1)
+- [x] Simplest design that is provably correct: a lock per dealership, constraints as a safety net (parts 2, 5)
+- [x] Business-driven allocation: BestFit saves workshop hours, planned as a per-dealership setting (part 2)
+- [x] Scale path from 5 instances to 100,000 dealerships, with honest limits (part 2)
+
+**Technical execution**
+- [x] R1, R2, R3 working end to end (case 1)
+- [x] No double-booking under concurrency, proven on real PostgreSQL (case 4)
+- [x] Safe retries with Stripe-style idempotency (case 2)
+- [x] Edge cases: whole duration, one-minute overlap, DST, shifts, closed days (case 3, 35 scenarios)
+- [x] Observable: traces and metrics by refusal reason (case 4)
+
+**AI engineering and verification**
+- [x] Correctness defined by me, as 35 scenarios approved before any code (part 3)
+- [x] Gates the agent cannot change: locked tests, Stop hook, CI (part 3)
+- [x] Owned the output: corrected scope, concurrency, hidden assumptions, idempotency (parts 3, 5)
+
+**Communication**
+- [x] One vocabulary across brief, docs, code and tests; plain-language scenarios anyone can read
+- [x] Every decision traceable: [README](../README.md) · [System Design Document](design/system-design.md)
+
 Thank you.
