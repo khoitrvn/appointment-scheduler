@@ -19,7 +19,7 @@ Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) 
 
 ## 2. Design
 
-**Goal:** the simplest design that is provably correct.
+**Goal:** the simplest design that is provably correct, and how it grows. Details: [System Design Document](design/system-design.md) ([architecture](design/system-design.md#1-architecture) · [data flow](design/system-design.md#3-data-flow) · [build for the future](design/system-design.md#8-build-for-the-future))
 
 ```mermaid
 flowchart LR
@@ -28,14 +28,32 @@ flowchart LR
   INF --> DB[("PostgreSQL")]
 ```
 
-- [x] Clean Architecture + DDD: every booking rule in one pure aggregate, layers enforced by tests
-- [x] SQL, not NoSQL: relational data, one transaction for appointment + idempotency + outbox
-- [x] No double-booking: lock the dealership row, then decide; `EXCLUDE` constraints as the safety net
-- [x] Safe retries: Idempotency-Key, Stripe-style (kept 24 h, cleanup job)
-- [x] `AppointmentBooked` written to an outbox in the same transaction
-- [x] Observability: a trace per booking, metrics by refusal reason and lock wait, no personal data
-- [x] Sized for 20,000 dealerships on one PostgreSQL
-- [ ] Later: outbox relay to a broker · per-dealership API keys · shard by dealership for 100,000 · k6 load test
+| Built | Why it helps |
+| --- | --- |
+| Clean Architecture + DDD, layers enforced by tests | Every booking rule sits in one pure aggregate: fast unit tests, rules readable by the business, the database can change without touching them |
+| SQL (PostgreSQL), not NoSQL | Skills and bay capabilities are relational; appointment, idempotency and outbox commit in **one** transaction; `EXCLUDE` blocks overlapping time ranges in the database itself |
+| Lock the dealership row, then decide | Two people booking the same slot are serialised, so the second sees the first: never "check then insert". Simple and always correct |
+| `EXCLUDE` constraints on bay, technician, vehicle | Safety net: even a bug in the code cannot store a double booking |
+| Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
+| `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
+| Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
+
+| Considered, not built | Why not now |
+| --- | --- |
+| Exclusion constraints as the only mechanism | They detect overlap but cannot choose a bay and technician or keep idempotency consistent; kept as the safety net |
+| Finer locks (per bay/technician) or optimistic retries | ≈10 bays and ~9 bookings/hour per dealership: contention is tiny. Switch when p95 lock wait > 100 ms |
+| Outbox relay to a broker | The brief has no consumer yet; the outbox already guarantees nothing is lost when one is added |
+| Per-dealership API keys, OAuth2 | Only the booking app calls the API; authentication is enough for the brief, authorization is the next security step |
+| k6 load test | Numbers below are estimates (Little's law); measure before tuning |
+
+**Scale** (sized for 20,000 dealerships ≈ 340 bookings/s at peak; growth target 100,000 ≈ 1,700/s)
+
+| | Ready in this design | Needs work |
+| --- | --- | --- |
+| **5 API instances** | Stateless; the lock lives in PostgreSQL, not in memory, so correctness holds across instances; ~8 busy DB connections | Nothing |
+| **Tens of instances** | Same correctness; contention depends on one dealership's load, not on the number of instances or dealerships | Each instance opens its own connection pool → PgBouncer. The idempotency cleanup job runs on every instance: safe (deletes are idempotent) but wasteful → one scheduled job |
+| **100,000 dealerships** | Every row carries `dealership_id` and no transaction spans two dealerships, so data splits cleanly | One PostgreSQL primary becomes the limit → shard by `dealership_id`; read replicas for `GET`; monthly partitions of `appointment`; cache master data |
+| **One very busy dealership** | `scheduler.lock.wait` shows it first | Finer locks, or filter candidates in SQL for hundreds of bays |
 
 ## 3. AI collaboration
 
@@ -73,7 +91,7 @@ flowchart LR
   EV -.-x|no EV_HV| T["Tom"]
 ```
 
-`docker compose up --build -d` · Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
+Build, run and test: [README](../README.md#build-run-and-test). `docker compose up --build -d` · Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
 
 Use a future Monday within 60 days and a new `Idempotency-Key` per booking unless stated. Ids: Periodic Service `…0001-000000000001`, EV Battery Check `…0001-000000000002`, customer `…0002-000000000001`, vehicle `…0003-000000000001`.
 
