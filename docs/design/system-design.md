@@ -32,6 +32,17 @@ What was built and why it helps, what was considered and deferred, and how the d
 | AllocationPolicy as a strategy, BestFit by default | A technician hour is what the workshop sells: BestFit fills gaps exactly and keeps long free blocks for long jobs, so fewer hours are lost to gaps nobody can book. Already a per-dealership setting (`dealership.allocation_policy`, read on every booking), ready for dealers to configure |
 | Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
 
+**AllocationPolicy**, a per-dealership setting:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart LR
+  WS["WorkshopSchedule<br/>finds every free, qualified<br/>bay + technician pair"] --> P{{"AllocationPolicy<br/>dealer setting<br/>dealership.allocation_policy"}}
+  P --> BF["<b>BestFit</b> · built, default<br/>Goal: sell every hour<br/>Picks the pair whose free time<br/>the job fills most exactly<br/>Ties: the less versatile bay,<br/>the less busy technician"]
+  P -.-> PS["<b>PreserveScarceSkills</b> · later<br/>Goal: never run out of rare skills<br/>Gives a routine job to the technician<br/>with the fewest skills, keeps EV<br/>technicians free for EV jobs<br/>For: dealers short of EV staff"]
+  P -.-> BL["<b>BalanceLoad</b> · later<br/>Goal: fair, sustainable workload<br/>Gives the job to the technician<br/>with the least work that day<br/>For: dealers with overtime or<br/>burnout problems"]
+```
+
 | Considered, not built | Why not now |
 | --- | --- |
 | Exclusion constraints as the only mechanism | They detect overlap but cannot choose a bay and technician or keep idempotency consistent; kept as the safety net |
@@ -44,6 +55,24 @@ What was built and why it helps, what was considered and deferred, and how the d
 ### Scale
 
 Sized for 20,000 dealerships ≈ 340 bookings/s at peak; growth target 100,000 ≈ 1,700/s ([load estimate](#load-estimate-assumptions-the-brief-gives-no-numbers)).
+
+```mermaid
+flowchart LR
+  C["Clients"] --> LB["Load balancer"]
+  LB --> I1["API"] & I2["API"] & IN["API × N<br/>stateless"]
+  I1 & I2 & IN --> PB["PgBouncer<br/>(later)"]
+  PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
+```
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart TB
+  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless API instances + one PostgreSQL"]
+  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of API instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
+  L1 --> L2["<b>Limit 2 · ~100,000 dealerships, ~1,700 bookings/s</b><br/>one primary is the ceiling<br/>→ shard by dealership_id; read replicas for GET; monthly partitions"]
+  T -.->|"bigger dealership: unlikely, workshops are buildings"| L3["<b>Limit 3 · one very busy dealership</b><br/>bookings queue on its lock; signal: p95 lock wait > 100 ms<br/>→ lock per bay/technician, then optimistic"]
+  L3 -.-> L4["<b>Limit 4 · hundreds of bays</b><br/>loading the whole day gets slow<br/>→ filter candidates in SQL"]
+```
 
 | | Ready in this design | Needs work |
 | --- | --- | --- |
