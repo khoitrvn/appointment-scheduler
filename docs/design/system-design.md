@@ -59,7 +59,7 @@ Sized for 20,000 dealerships ≈ 340 bookings/s at peak; growth target 100,000 �
 ```mermaid
 flowchart LR
   C["Clients"] --> LB["Load balancer"]
-  LB --> I1["API"] & I2["API"] & IN["API × N<br/>stateless"]
+  LB --> I1["Scheduler Service"] & I2["Scheduler Service"] & IN["Scheduler Service × N<br/>stateless"]
   I1 & I2 & IN --> PB["PgBouncer<br/>(later)"]
   PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
 ```
@@ -67,8 +67,8 @@ flowchart LR
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless API instances + one PostgreSQL"]
-  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of API instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
+  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless Scheduler Service instances + one PostgreSQL"]
+  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of Scheduler Service instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
   L1 --> L2["<b>Limit 2 · ~100,000 dealerships, ~1,700 bookings/s</b><br/>one primary is the ceiling<br/>→ shard by dealership_id; read replicas for GET; monthly partitions"]
   T -.->|"bigger dealership: unlikely, workshops are buildings"| L3["<b>Limit 3 · one very busy dealership</b><br/>bookings queue on its lock; signal: p95 lock wait > 100 ms<br/>→ lock per bay/technician, then optimistic"]
   L3 -.-> L4["<b>Limit 4 · hundreds of bays</b><br/>loading the whole day gets slow<br/>→ filter candidates in SQL"]
@@ -76,8 +76,8 @@ flowchart TB
 
 | | Ready in this design | Needs work |
 | --- | --- | --- |
-| **5 API instances** | Stateless; the lock lives in PostgreSQL, not in memory, so correctness holds across instances; ~8 busy DB connections | Nothing |
-| **Tens of instances** | Same correctness; contention depends on one dealership's load, not on the number of instances or dealerships | Each instance opens its own connection pool → PgBouncer. The idempotency cleanup job runs on every instance: safe (deletes are idempotent) but wasteful → one scheduled job |
+| **5 Scheduler Service instances** | Stateless; the lock lives in PostgreSQL, not in memory, so correctness holds across instances; ~8 busy DB connections | Nothing |
+| **Tens of Scheduler Service instances** | Same correctness; contention depends on one dealership's load, not on the number of instances or dealerships | Each instance opens its own connection pool → PgBouncer. The idempotency cleanup job runs on every instance: safe (deletes are idempotent) but wasteful → one scheduled job |
 | **100,000 dealerships** | Every row carries `dealership_id` and no transaction spans two dealerships, so data splits cleanly | One PostgreSQL primary becomes the limit → shard by `dealership_id`; read replicas for `GET`; monthly partitions of `appointment`; cache master data |
 | **One very busy dealership** | `scheduler.lock.wait` shows it first | Finer locks, or filter candidates in SQL for hundreds of bays |
 

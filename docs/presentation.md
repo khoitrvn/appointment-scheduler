@@ -58,13 +58,34 @@ flowchart LR
 
 **Goal:** the simplest design that is provably correct, and how it grows.
 
-**No double-booking:** two customers, one slot. The dealership lock makes the second one see the first.
+### 2.1 The Scheduler Service
+
+One .NET 10 service that owns the booking. **Stateless:** all state lives in PostgreSQL, so any instance can serve any request and instances can be added or replaced freely. **Layered inside** (Clean Architecture + DDD): every booking rule in one pure domain aggregate, checked by architecture tests. **Safe to call again** (Idempotency-Key), **tells other systems** (`AppointmentBooked` in an outbox, same transaction) and **observable** (OpenTelemetry traces and metrics).
+
+```mermaid
+flowchart LR
+  C["Booking app / advisor<br/>(mocked: Scalar, .http, cURL)"] -->|"REST + API key<br/>+ Idempotency-Key"| SS
+  subgraph SS["Scheduler Service · stateless, N instances"]
+    direction TB
+    API["Api<br/>validate, auth"] --> APP["Application<br/>lock + idempotency"] --> DOM["Domain<br/>WorkshopSchedule<br/>AllocationPolicy"]
+    INF["Infrastructure<br/>SQL, lock"] -.->|ports| APP
+  end
+  SS --> DB[("PostgreSQL<br/>all state")]
+  SS -.->|OpenTelemetry| OBS["Aspire Dashboard"]
+  DB -.->|"outbox: AppointmentBooked"| BR["Broker (later)"]
+```
+
+**Value:** rules are easy to test and change; the service scales by adding instances.
+
+### 2.2 No double-booking
+
+Two customers, one slot. The dealership lock makes the second one see the first; `EXCLUDE` constraints in PostgreSQL are the safety net.
 
 ```mermaid
 sequenceDiagram
   participant A as Customer A
   participant B as Customer B
-  participant S as Scheduler
+  participant S as Scheduler Service
   participant DB as PostgreSQL
   A->>S: Book 09:00
   B->>S: Book 09:00, same moment
@@ -74,32 +95,40 @@ sequenceDiagram
   S->>DB: A loads the day, decides, saves, commits
   S-->>A: 201 Bay 2 + Eva
   S->>DB: B gets the lock, loads the day, sees A's booking
-  S-->>B: 409, slot already taken
+  S-->>B: 409 no free bay
 ```
 
-**Scale out across dealerships:** stateless API instances; one PostgreSQL carries 20,000 dealerships; shard by dealership for 100,000.
+**Value:** every confirmed appointment is one the workshop can keep, even under a rush.
+
+### 2.3 Scale out across dealerships
+
+Add Scheduler Service instances; one PostgreSQL carries 20,000 dealerships; shard by dealership for 100,000.
 
 ```mermaid
 flowchart LR
   C["Clients"] --> LB["Load balancer"]
-  LB --> I1["API"] & I2["API"] & IN["API × N<br/>stateless"]
+  LB --> I1["Scheduler Service"] & I2["Scheduler Service"] & IN["Scheduler Service × N<br/>stateless"]
   I1 & I2 & IN --> PB["PgBouncer<br/>(later)"]
   PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
 ```
 
-**Where this design hits its limits, and the fix for each:**
+Where this design hits its limits, and the fix for each:
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless API instances + one PostgreSQL"]
-  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of API instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
+  T["<b>Today</b>: 20,000 dealerships, ~340 bookings/s at peak<br/>stateless Scheduler Service instances + one PostgreSQL"]
+  T -->|"more dealerships: the growth we expect"| L1["<b>Limit 1 · tens of Scheduler Service instances</b><br/>each opens its own connection pool, PostgreSQL runs out of connections<br/>→ PgBouncer; run the cleanup job once, not on every instance"]
   L1 --> L2["<b>Limit 2 · ~100,000 dealerships, ~1,700 bookings/s</b><br/>one primary is the ceiling<br/>→ shard by dealership_id; read replicas for GET; monthly partitions"]
   T -.->|"bigger dealership: unlikely, workshops are buildings"| L3["<b>Limit 3 · one very busy dealership</b><br/>bookings queue on its lock; signal: p95 lock wait > 100 ms<br/>→ lock per bay/technician, then optimistic"]
   L3 -.-> L4["<b>Limit 4 · hundreds of bays</b><br/>loading the whole day gets slow<br/>→ filter candidates in SQL"]
 ```
 
-**Use every workshop hour (a business choice, not just code):** a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, an AllocationPolicy picks one. **Planned from day one as a dealer setting:** `dealership.allocation_policy` (default `BestFit`) is already read on every booking, so offering dealers a new policy means one new class, no schema or API change.
+**Value:** growth in dealerships, the growth we expect, needs no redesign.
+
+### 2.4 Use every workshop hour
+
+A business choice, not just code: a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, an AllocationPolicy picks one. **Planned from day one as a dealer setting:** `dealership.allocation_policy` (default `BestFit`) is read on every booking, so a new policy is one new class, no schema or API change.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
@@ -120,6 +149,8 @@ gantt
   section Xavier
   Shift 10.00-11.30 kept free, still fits a 90 min Periodic Service :done, x, 10:00, 11:30
 ```
+
+**Value:** more bookable hours from the same workshop, and room to serve different dealers' priorities.
 
 Why each choice, what was deferred, and the scale limits: [Design at a glance](design/system-design.md#design-at-a-glance) · [Architecture](design/system-design.md#1-architecture) · [Data flow](design/system-design.md#3-data-flow) · [Technologies](design/system-design.md#4-technologies)
 
