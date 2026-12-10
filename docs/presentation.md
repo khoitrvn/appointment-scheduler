@@ -178,7 +178,20 @@ flowchart LR
 
 Build, run and test: [README](../README.md#build-run-and-test). Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
 
-**35 acceptance scenarios**, plain-language Gherkin approved before any code, all automated:
+> [!TIP]
+> **Why Behaviour-Driven Development (BDD) for acceptance tests.** Workshop booking is business-heavy: skills, bay capabilities, shifts, opening hours, time zones, many ways to refuse. So the acceptance tests are written as **Gherkin scenarios in the business's own words**: a service manager can read and challenge them, and the same text runs as an automated test (Reqnroll) through the real API and PostgreSQL. I approved them **before any code**: they are the shared definition of done for me, the business and the AI agent, which is not allowed to edit them.
+
+```gherkin
+Scenario: S-9 A technician whose shift ends during the service cannot take it
+  Given the service "Major Service" takes 120 minutes
+  And bay "Bay 1" can do "Major Service"
+  And technician "Tom" works from 08:00 to 12:00
+  When Anna books "Major Service" at 11:00
+  Then the booking is refused because no qualified technician is free
+  And the dealership has 0 appointments
+```
+
+**35 acceptance scenarios**, approved before any code, all automated:
 
 | Feature | Scenarios | Edge cases |
 | --- | --- | --- |
@@ -294,6 +307,7 @@ flowchart LR
 - [x] No double-booking under concurrency, proven on real PostgreSQL (case 4)
 - [x] Safe retries with Stripe-style idempotency (case 2)
 - [x] Edge cases: whole duration, one-minute overlap, DST, shifts, closed days (case 3, 35 scenarios)
+- [x] Behaviour-Driven Development: 35 Gherkin scenarios in business language, executable, approved before code (part 4)
 - [x] Observable: traces and metrics by refusal reason (case 4)
 
 **AI engineering and verification**
@@ -304,5 +318,3 @@ flowchart LR
 **Communication**
 - [x] One vocabulary across brief, docs, code and tests; plain-language scenarios anyone can read
 - [x] Every decision traceable: [README](../README.md) · [System Design Document](design/system-design.md)
-
-Thank you.

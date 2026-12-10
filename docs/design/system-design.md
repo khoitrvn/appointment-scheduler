@@ -30,6 +30,7 @@ What was built and why it helps, what was considered and deferred, and how the d
 | Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
 | `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
 | AllocationPolicy as a strategy, BestFit by default | A technician hour is what the workshop sells: BestFit fills gaps exactly and keeps long free blocks for long jobs, so fewer hours are lost to gaps nobody can book. Already a per-dealership setting (`dealership.allocation_policy`, read on every booking), ready for dealers to configure |
+| Behaviour-Driven Development for acceptance tests (Gherkin + Reqnroll) | Booking rules are business-heavy; scenarios in the business's own words can be read and challenged by a service manager, run as tests through the real API and PostgreSQL, and were approved before any code: one definition of done for the business, me and the AI agent |
 | Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
 
 **AllocationPolicy**, a per-dealership setting:
@@ -392,6 +393,15 @@ Keyloop is stack-agnostic, so the criteria were: (1) prove the schedule is corre
 | Packaging | **Docker Compose** | `docker compose up`: API + PostgreSQL + Aspire Dashboard, migrated and seeded | Kubernetes (overkill for the exercise) |
 | CI | **GitHub Actions** | Build, OpenAPI drift check, architecture, domain, integration and acceptance tests on every push | |
 
+
+### Testing strategy: Behaviour-Driven Development for the business rules
+
+The rules of a workshop booking (skills, bay capabilities, shifts, opening hours, time zones, many refusal reasons) are where the risk is, and they belong to the business. So acceptance tests follow **Behaviour-Driven Development**: every rule is a Gherkin scenario written in the ubiquitous language, e.g. *"Given technician Tom works from 08:00 to 12:00, When Anna books Major Service at 11:00, Then the booking is refused because no qualified technician is free"*.
+
+- **Shared language:** a service manager can read, challenge and extend them; the same words appear in the domain code.
+- **Executable specification:** Reqnroll runs each scenario through the real HTTP API and PostgreSQL (Testcontainers), including concurrency.
+- **Definition of done:** 35 scenarios, tagged by requirement (`@R1`, `@R2`, `@R3`), approved before any code, red first, locked against edits by the AI agent.
+- **Below them:** fast domain unit tests per scenario id, architecture tests for the layer rules, integration tests for telemetry.
 ---
 
 ## 5. Observability

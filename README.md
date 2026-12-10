@@ -44,6 +44,8 @@ dotnet test --solution Scheduler.slnx    # all suites (Docker must be running fo
 | `Scheduler.IntegrationTests` | Health checks and booking telemetry (metrics) on real PostgreSQL | Yes |
 | `Scheduler.ArchitectureTests` | Clean Architecture dependency rules | No |
 
+**Acceptance tests use Behaviour-Driven Development.** Booking rules are business-heavy (skills, bay capabilities, shifts, opening hours, time zones), so each rule is a Gherkin scenario in the workshop's own words, readable by a service manager and executed by Reqnroll against the real API and PostgreSQL. The scenarios were approved before any code and are locked: they are the definition of done, for me and for the AI agent. Example: [refused bookings](tests/Scheduler.AcceptanceTests/Features/02-refused-bookings.feature).
+
 CI (GitHub Actions) runs all of them plus an OpenAPI drift check on every push.
 
 **Troubleshooting:** `port is already allocated` → `docker compose down` or free 8080/5432/18888 · tests cannot create containers → start Docker Desktop · booking refused for a valid-looking time → must be future, within opening hours and the 60 seeded days; `docker compose down -v` reseeds from today · Visual Studio 2022 cannot open .NET 10, use VS 2026, Rider or VS Code.
