@@ -15,10 +15,27 @@ Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) 
 
 **What I learned about Keyloop's dealers**
 
-- **20,000+ retailers** use Keyloop ([Keyloop](https://keyloop.com/about-us)) → size for 20,000 dealerships, design a path to 100,000.
-- Aftersales brings about **49% of gross profit from 12% of revenue** ([Keyloop](https://keyloop.com/blog/industry-insights/vehicle-service-and-workshop-scheduling-tools-for-every-dealer)) → an idle bay or a broken promise costs real money.
-- **45% of online bookings happen outside business hours**, and dealers' top complaint is **no live availability** ([Keyloop](https://keyloop.com/blog/industry-insights/how-to-reduce-workshop-no-shows-and-improve-service-scheduling-efficiency-at-your-dealership), [webinar](https://keyloop.com/blog/retailers/keyloop-transforming-aftersales-service-booking-webinar-summary)) → booking is self-service, real time, 24/7, and several people can book the same slot at once.
-- A dealership has about 10 bays and 8–15 technicians (my estimate) → contention stays inside one dealership: "not a ticket sale".
+- **20,000+ retailers** use Keyloop ([Keyloop](https://keyloop.com/about-us)).
+- Aftersales ≈ **49% of gross profit from 12% of revenue** ([Keyloop](https://keyloop.com/blog/industry-insights/vehicle-service-and-workshop-scheduling-tools-for-every-dealer)): a broken promise costs real money.
+- **45% of online bookings happen outside business hours**; dealers' top complaint is **no live availability** ([Keyloop](https://keyloop.com/blog/industry-insights/how-to-reduce-workshop-no-shows-and-improve-service-scheduling-efficiency-at-your-dealership), [webinar](https://keyloop.com/blog/retailers/keyloop-transforming-aftersales-service-booking-webinar-summary)): self-service, real time, several people on the same slot at once.
+
+> [!IMPORTANT]
+> **The key assumption: dealerships multiply, workshops don't grow.** A dealership is a physical building: ~10 bays, maybe 20 one day, never 1,000. So bookings per dealership stay small (a few dozen a day, ~9 an hour at peak). What grows is the **number of dealerships**: 20,000 today, 100,000 as the target.
+> → Serialise bookings **inside** one dealership (simple, always correct); scale **across** dealerships (no booking ever touches two).
+
+```mermaid
+flowchart LR
+  subgraph D1["One dealership: a physical workshop, ~10 bays, grows slowly"]
+    direction LR
+    A(["Appointment"]) -->|for| V["Vehicle"] -->|owned by| C["Customer"]
+    A -->|of| ST["Service type<br/>fixed duration"] -->|requires| SK["Skill"]
+    A -->|in| B["Service bay"] -->|supports| ST
+    A -->|by| T["Technician"] -->|has| SK
+    T -->|works| SH["Shift"]
+    B -.->|open within| OH["Opening hours"]
+  end
+  D1 ~~~ D2["Dealership 2"] ~~~ D3["Dealership 3"] ~~~ DN["… 20,000 today<br/>→ 100,000"]
+```
 
 **So I assumed** (full list: [Design §7 Assumptions](design/system-design.md#7-assumptions))
 
@@ -41,12 +58,50 @@ Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) 
 
 **Goal:** the simplest design that is provably correct, and how it grows.
 
-- [Design at a glance](design/system-design.md#design-at-a-glance): what was built and why it helps, what was considered and deferred, how it scales from 5 instances to 100,000 dealerships
-- [Architecture](design/system-design.md#1-architecture) · [Data flow, with the lock](design/system-design.md#3-data-flow) · [Technology choices](design/system-design.md#4-technologies)
+**No double-booking:** two customers, one slot. The dealership lock makes the second one see the first.
+
+```mermaid
+sequenceDiagram
+  participant A as Customer A
+  participant B as Customer B
+  participant S as Scheduler
+  participant DB as PostgreSQL
+  A->>S: Book 09:00
+  B->>S: Book 09:00, same moment
+  S->>DB: A locks the dealership
+  S->>DB: B asks for the lock
+  Note over S,DB: B waits a few ms
+  S->>DB: A loads the day, decides, saves, commits
+  S-->>A: 201 Bay 2 + Eva
+  S->>DB: B gets the lock, loads the day, sees A's booking
+  S-->>B: 409, slot already taken
+```
+
+**Scale out across dealerships:** stateless API instances; one PostgreSQL carries 20,000 dealerships; shard by dealership for 100,000.
+
+```mermaid
+flowchart LR
+  C["Clients"] --> LB["Load balancer"]
+  LB --> I1["API"] & I2["API"] & IN["API × N<br/>stateless"]
+  I1 & I2 & IN --> PB["PgBouncer<br/>(later)"]
+  PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
+```
+
+Why each choice, what was deferred, and the scale limits: [Design at a glance](design/system-design.md#design-at-a-glance) · [Architecture](design/system-design.md#1-architecture) · [Data flow](design/system-design.md#3-data-flow) · [Technologies](design/system-design.md#4-technologies)
 
 ## 3. AI collaboration
 
 **Goal:** I directed the AI and verified it; it could not move the goalposts. Full story: [README: AI Collaboration Narrative](../README.md#ai-collaboration-narrative)
+
+```mermaid
+flowchart LR
+  ME["I define<br/>brief → scope → 35 scenarios<br/>(locked)"] --> AG["Agent implements<br/>one layer per step"]
+  AG --> G{"Gates<br/>architecture tests<br/>Stop hook · CI"}
+  G -->|red| AG
+  G -->|green| R["I review<br/>against the brief"]
+  R -->|correct| AG
+  R -->|accept| M["main"]
+```
 
 - **Strategy:** anchor everything to the brief's three requirements; business analysis before technology; small steps I approve.
 - **Verification:** 35 scenarios approved before any code; the agent cannot edit them, the architecture tests or CI; real PostgreSQL for concurrency.
@@ -99,6 +154,18 @@ Use a future Monday within 60 days and a new `Idempotency-Key` per booking unles
 - Reuse K1 for a Periodic Service → 422 `IDEMPOTENCY_KEY_REUSED`.
 
 **Case 3 · Edge case, the whole service must fit: S-8**
+
+```mermaid
+gantt
+  title Saturday: Periodic Service (90 min) requested at 12.00
+  dateFormat HH:mm
+  axisFormat %H:%M
+  section Workshop
+  Open until 13.00 :done, o, 08:00, 13:00
+  section Request
+  12.00 to 13.30 runs past closing so 422 :crit, r, 12:00, 13:30
+```
+
 - Periodic Service (90 min), Saturday 12:00, closing at 13:00 → 422 `OUTSIDE_OPENING_HOURS`.
 - Run `demo.sql` again → still one row: a refusal saves nothing.
 
