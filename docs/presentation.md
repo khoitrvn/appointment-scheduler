@@ -2,18 +2,38 @@
 
 Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) · [System Design Document](design/system-design.md)
 
-## 1. The problem
+## 1. The brief and the problem
 
-**Goal:** why it matters to a dealership, and what "done" means.
+**Goal:** start from the brief, add what I learned about Keyloop's dealers, and show the assumptions that follow.
 
-- Aftersales brings about **49% of gross profit from 12% of revenue** ([Keyloop](https://keyloop.com/blog/industry-insights/vehicle-service-and-workshop-scheduling-tools-for-every-dealer)); an idle bay hour is lost for good.
-- Booking by phone or spreadsheet cannot guarantee a free bay **and** a qualified technician: double bookings, EV jobs given to uncertified technicians.
-- **45% of online bookings happen outside business hours** ([Keyloop](https://keyloop.com/blog/industry-insights/how-to-reduce-workshop-no-shows-and-improve-service-scheduling-efficiency-at-your-dealership)); dealers' top complaint is **no live availability** ([Keyloop](https://keyloop.com/blog/retailers/keyloop-transforming-aftersales-service-booking-webinar-summary)).
+**The brief** (Scenario A, verbatim)
+
+> **Task:** Build an Appointment Scheduler application to replace manual booking systems.
+> 1. **Resource Constrained Booking:** Allow a user to request a service appointment for a specific vehicle, service type, and dealership at a desired time.
+> 2. **Real-Time Availability Check:** Before confirming, check for the availability of both a ServiceBay and a qualified Technician for the entire service duration.
+> 3. **Confirmed Appointment Record:** Upon success, create a persistent Appointment record associating the customer, vehicle, technician, and service bay.
+
+**What I learned about Keyloop's dealers**
+
+- **20,000+ retailers** use Keyloop ([Keyloop](https://keyloop.com/about-us)) → size for 20,000 dealerships, design a path to 100,000.
+- Aftersales brings about **49% of gross profit from 12% of revenue** ([Keyloop](https://keyloop.com/blog/industry-insights/vehicle-service-and-workshop-scheduling-tools-for-every-dealer)) → an idle bay or a broken promise costs real money.
+- **45% of online bookings happen outside business hours**, and dealers' top complaint is **no live availability** ([Keyloop](https://keyloop.com/blog/industry-insights/how-to-reduce-workshop-no-shows-and-improve-service-scheduling-efficiency-at-your-dealership), [webinar](https://keyloop.com/blog/retailers/keyloop-transforming-aftersales-service-booking-webinar-summary)) → booking is self-service, real time, 24/7, and several people can book the same slot at once.
+- A dealership has about 10 bays and 8–15 technicians (my estimate) → contention stays inside one dealership: "not a ticket sale".
+
+**So I assumed** (full list: [Design §7 Assumptions](design/system-design.md#7-assumptions))
+
+| The brief says | I assumed |
+| --- | --- |
+| "a user" | An online customer or a service advisor, through the same API |
+| "qualified Technician" | Has **every** skill the service type requires |
+| "entire service duration" | Fixed duration per service type; the whole window must sit inside opening hours and the technician's shift |
+| "customer … vehicle" | Already exist in the DMS, referenced by id; no personal data stored |
+| "at a desired time" | Book exactly then, or refuse with a reason; no slot search |
 
 **Promise: every confirmed appointment is one the workshop can keep.**
 
 - [x] **R1** Request: vehicle, service type, dealership, desired time
-- [x] **R2** A bay that supports the service and a technician with every required skill, both free for the **whole** duration
+- [x] **R2** A bay that supports the service and a qualified technician, both free for the **whole** duration
 - [x] **R3** Appointment stored with customer, vehicle, technician and bay
 - [ ] Considered, left out on purpose: cancel, reschedule, slot search, holds
 
@@ -34,9 +54,22 @@ Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) 
 
 ## 4. Live demo
 
-**Goal:** show that every confirmed appointment is one the workshop can keep. Each step below is one approved acceptance scenario, run by hand; at the end all 35 run automatically, including the edge cases nobody can click.
+**Goal:** an overview of all 35 acceptance scenarios, then a few run by hand: one for the core requirements, the others for what makes the design strong.
 
 Build, run and test: [README](../README.md#build-run-and-test). Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
+
+**35 acceptance scenarios**, plain-language Gherkin approved before any code, all automated:
+
+| Feature | Scenarios | Edge cases |
+| --- | --- | --- |
+| [Book an appointment](../tests/Scheduler.AcceptanceTests/Features/01-book-an-appointment.feature) | 6 | Event emitted; back-to-back bookings may touch; look-up |
+| [Refused bookings](../tests/Scheduler.AcceptanceTests/Features/02-refused-bookings.feature) | 10 | Whole duration; a one-minute overlap; shift ends mid-service; every required skill; before opening, after closing |
+| [Invalid requests](../tests/Scheduler.AcceptanceTests/Features/03-invalid-requests.feature) | 8 | In the past; unknown service, customer, vehicle; vehicle of another dealership; missing or unknown API key |
+| [Best technician](../tests/Scheduler.AcceptanceTests/Features/04-choose-the-best-technician.feature) | 1 | BestFit fills free time exactly |
+| [Local time](../tests/Scheduler.AcceptanceTests/Features/05-local-time.feature) | 2 | Clocks go forward (DST) |
+| [Safe retries](../tests/Scheduler.AcceptanceTests/Features/06-safe-retries.feature) | 2 | Retry after the slot is full; key reused |
+| [Simultaneous bookings](../tests/Scheduler.AcceptanceTests/Features/07-simultaneous-bookings.feature) | 4 | Ten customers race for one slot; same car twice at once; same request at once; other dealerships never block |
+| [Opening days](../tests/Scheduler.AcceptanceTests/Features/08-opening-days.feature) | 2 | Closed days come only from configuration |
 
 **Before we book: the seeded workshop** (Riverside Motors, Europe/London)
 
@@ -57,33 +90,21 @@ flowchart LR
 
 Use a future Monday within 60 days and a new `Idempotency-Key` per booking unless stated. Ids: Periodic Service `…0001-000000000001`, EV Battery Check `…0001-000000000002`, customer `…0002-000000000001`, vehicle `…0003-000000000001`.
 
-| # | What you should see | Do | Expect | Scenario |
-| --- | --- | --- | --- | --- |
-| 1 | The system finds the only pair able to do the job (R1, R2) | Book EV Battery Check, Mon 09:00, key K1 | 201, **Bay 2 (EV) + Eva** | S-1, S-4 |
-| 2 | It is really stored, with names (R3) | `GET` the `Location` URL, run `demo.sql` | One row | S-14 |
-| 3 | A retry never creates a second appointment | Repeat step 1 with K1 | Same id, `Idempotent-Replayed: true` | S-7 |
-| 4 | A misused key is caught | K1 with Periodic Service | 422 `IDEMPOTENCY_KEY_REUSED` | S-16 |
-| 5 | A car cannot be in two appointments at once | Periodic Service, same vehicle, Mon 09:30 | 409 `VEHICLE_ALREADY_BOOKED` | S-15 |
-| 6 | The whole service must fit, not just its start | Periodic Service (90 min), Sat 12:00, closes 13:00 | 422 `OUTSIDE_OPENING_HOURS` | S-8 |
-| 7 | Unknown callers are kept out | Any request without `X-Api-Key` | 401 | No API key |
-| 8 | A refusal leaves nothing behind | Run `demo.sql` again | Still one row | Refused bookings: "nothing is saved" |
-| 9 | We can see what happened | Aspire Dashboard | Trace of step 1; `scheduler.bookings` by `reason` | Telemetry integration test |
-| 10 | **All 35 scenarios, automated** | `dotnet test --project tests/Scheduler.AcceptanceTests --output Detailed` | 35 passed, listed by name | All |
+**Case 1 · Core requirements (R1, R2, R3): S-1, S-4**
+- Book an EV Battery Check, Monday 09:00, key K1 → **201, Bay 2 (EV) + Eva**: the only pair able to do it.
+- `GET` the `Location` URL, run `demo.sql` → one stored row, in names.
 
-422 = can never succeed as sent · 409 = valid, but clashes with the schedule.
+**Case 2 · Safe retries: S-7, S-16**
+- Send the same request again with K1 → same appointment, `Idempotent-Replayed: true`: a double click never books twice.
+- Reuse K1 for a Periodic Service → 422 `IDEMPOTENCY_KEY_REUSED`.
 
-**What the 35 scenarios cover** (plain-language Gherkin, approved before any code):
+**Case 3 · Edge case, the whole service must fit: S-8**
+- Periodic Service (90 min), Saturday 12:00, closing at 13:00 → 422 `OUTSIDE_OPENING_HOURS`.
+- Run `demo.sql` again → still one row: a refusal saves nothing.
 
-| Feature | Scenarios | Edge cases |
-| --- | --- | --- |
-| [Book an appointment](../tests/Scheduler.AcceptanceTests/Features/01-book-an-appointment.feature) | 6 | Event emitted; back-to-back bookings may touch; look-up |
-| [Refused bookings](../tests/Scheduler.AcceptanceTests/Features/02-refused-bookings.feature) | 10 | Whole duration; a one-minute overlap; shift ends mid-service; every required skill; before opening, after closing |
-| [Invalid requests](../tests/Scheduler.AcceptanceTests/Features/03-invalid-requests.feature) | 8 | In the past; unknown service, customer, vehicle; vehicle of another dealership; missing or unknown API key |
-| [Best technician](../tests/Scheduler.AcceptanceTests/Features/04-choose-the-best-technician.feature) | 1 | BestFit fills free time exactly |
-| [Local time](../tests/Scheduler.AcceptanceTests/Features/05-local-time.feature) | 2 | Clocks go forward (DST) |
-| [Safe retries](../tests/Scheduler.AcceptanceTests/Features/06-safe-retries.feature) | 2 | Retry after the slot is full; key reused |
-| [Simultaneous bookings](../tests/Scheduler.AcceptanceTests/Features/07-simultaneous-bookings.feature) | 4 | Ten customers race for one slot; same car twice at once; same request at once; other dealerships never block |
-| [Opening days](../tests/Scheduler.AcceptanceTests/Features/08-opening-days.feature) | 2 | Closed days come only from configuration |
+**Case 4 · Concurrency, which no one can click: S-6**
+- `dotnet test --project tests/Scheduler.AcceptanceTests --output Detailed` → 35 passed, listed by name; "Ten customers race for the last free slot": exactly one wins.
+- Aspire: the trace of case 1 and `scheduler.bookings` by refusal `reason`.
 
 ## 5. Challenges and learnings
 
