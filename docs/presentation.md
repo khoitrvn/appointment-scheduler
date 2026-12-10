@@ -87,6 +87,27 @@ flowchart LR
   PB --> S1[("Shard 1<br/>dealerships 1…k")] & S2[("Shard 2")] & SN[("Shard N<br/>(later)")]
 ```
 
+**Use every workshop hour (a business choice, not just code):** a technician hour is what the workshop sells, and a 30-minute gap nobody can book is revenue lost. When several pairs fit, a pluggable AllocationPolicy picks one; each dealership can choose its own.
+
+```mermaid
+flowchart LR
+  WS["WorkshopSchedule<br/>finds every free, qualified pair"] --> P{{"AllocationPolicy<br/>chosen per dealership"}}
+  P --> BF["BestFit: built, default<br/>fill gaps exactly,<br/>keep long free blocks"]
+  P -.-> PS["PreserveScarceSkills: later<br/>keep EV technicians for EV jobs"]
+  P -.-> BL["BalanceLoad: later<br/>spread work evenly"]
+```
+
+```mermaid
+gantt
+  title S-12 Engine Diagnostics, 60 min at 10.00
+  dateFormat HH:mm
+  axisFormat %H:%M
+  section Yara
+  Shift 10.00-11.00 filled exactly, BestFit picks Yara :active, y, 10:00, 11:00
+  section Xavier
+  Shift 10.00-11.30 kept free, still fits a 90 min Periodic Service :done, x, 10:00, 11:30
+```
+
 Why each choice, what was deferred, and the scale limits: [Design at a glance](design/system-design.md#design-at-a-glance) · [Architecture](design/system-design.md#1-architecture) · [Data flow](design/system-design.md#3-data-flow) · [Technologies](design/system-design.md#4-technologies)
 
 ## 3. AI collaboration
@@ -170,7 +191,7 @@ gantt
 - Run `demo.sql` again → still one row: a refusal saves nothing.
 
 **Case 4 · Concurrency, which no one can click: S-6**
-- `dotnet test --project tests/Scheduler.AcceptanceTests --output Detailed` → 35 passed, listed by name; "Ten customers race for the last free slot": exactly one wins.
+- `dotnet test --project tests/Scheduler.AcceptanceTests --output Detailed` → 35 passed, listed by name; "Ten customers race for the last free slot": exactly one wins. S-12 proves BestFit.
 - Aspire: the trace of case 1 and `scheduler.bookings` by refusal `reason`.
 
 ## 5. Challenges and learnings

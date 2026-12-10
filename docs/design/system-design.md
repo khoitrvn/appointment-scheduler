@@ -29,6 +29,7 @@ What was built and why it helps, what was considered and deferred, and how the d
 | `EXCLUDE` constraints on bay, technician, vehicle | Safety net: even a bug in the code cannot store a double booking |
 | Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
 | `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
+| AllocationPolicy as a strategy, BestFit by default | A technician hour is what the workshop sells: BestFit fills gaps exactly and keeps long free blocks for long jobs, so fewer hours are lost to gaps nobody can book. Each dealership can pick its policy |
 | Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
 
 | Considered, not built | Why not now |
@@ -37,6 +38,7 @@ What was built and why it helps, what was considered and deferred, and how the d
 | Finer locks (per bay/technician) or optimistic retries | ≈10 bays and ~9 bookings/hour per dealership: contention is tiny. Switch when p95 lock wait > 100 ms |
 | Outbox relay to a broker | The brief has no consumer yet; the outbox already guarantees nothing is lost when one is added |
 | Per-dealership API keys, OAuth2 | Only the booking app calls the API; authentication is enough for the brief, authorization is the next security step |
+| More policies: PreserveScarceSkills (keep EV technicians for EV jobs), BalanceLoad (spread work evenly) | BestFit covers the brief; a new policy is one class, no change to the rest. No rule engine: dealers choose a policy, they do not write rules |
 | k6 load test | The load numbers are estimates (Little's law, section 8); measure before tuning |
 
 ### Scale
