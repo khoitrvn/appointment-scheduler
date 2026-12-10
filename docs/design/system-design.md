@@ -13,7 +13,42 @@ It is kept up to date with the code.
 
 Items that are not in the brief are marked **[Extension]**. Part 2 is the **backend**: REST API + PostgreSQL; the client is mocked with the OpenAPI document, Scalar UI, an `.http` file and cURL.
 
-Contents: [1 Architecture](#1-architecture) · [2 Data model and API](#2-data-model-and-api) · [3 Data flow](#3-data-flow) · [4 Technologies](#4-technologies) · [5 Observability](#5-observability) · [6 GenAI in the design phase](#6-genai-in-the-design-phase) · [7 Assumptions](#7-assumptions) · [8 Build for the future](#8-build-for-the-future)
+Contents: [Design at a glance](#design-at-a-glance) · [1 Architecture](#1-architecture) · [2 Data model and API](#2-data-model-and-api) · [3 Data flow](#3-data-flow) · [4 Technologies](#4-technologies) · [5 Observability](#5-observability) · [6 GenAI in the design phase](#6-genai-in-the-design-phase) · [7 Assumptions](#7-assumptions) · [8 Build for the future](#8-build-for-the-future)
+
+---
+
+## Design at a glance
+
+What was built and why it helps, what was considered and deferred, and how the design scales. Details in the numbered sections.
+
+| Built | Why it helps |
+| --- | --- |
+| Clean Architecture + DDD, layers enforced by tests | Every booking rule sits in one pure aggregate: fast unit tests, rules readable by the business, the database can change without touching them |
+| SQL (PostgreSQL), not NoSQL | Skills and bay capabilities are relational; appointment, idempotency and outbox commit in **one** transaction; `EXCLUDE` blocks overlapping time ranges in the database itself |
+| Lock the dealership row, then decide | Two people booking the same slot are serialised, so the second sees the first: never "check then insert". Simple and always correct |
+| `EXCLUDE` constraints on bay, technician, vehicle | Safety net: even a bug in the code cannot store a double booking |
+| Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
+| `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
+| Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
+
+| Considered, not built | Why not now |
+| --- | --- |
+| Exclusion constraints as the only mechanism | They detect overlap but cannot choose a bay and technician or keep idempotency consistent; kept as the safety net |
+| Finer locks (per bay/technician) or optimistic retries | ≈10 bays and ~9 bookings/hour per dealership: contention is tiny. Switch when p95 lock wait > 100 ms |
+| Outbox relay to a broker | The brief has no consumer yet; the outbox already guarantees nothing is lost when one is added |
+| Per-dealership API keys, OAuth2 | Only the booking app calls the API; authentication is enough for the brief, authorization is the next security step |
+| k6 load test | The load numbers are estimates (Little's law, section 8); measure before tuning |
+
+### Scale
+
+Sized for 20,000 dealerships ≈ 340 bookings/s at peak; growth target 100,000 ≈ 1,700/s ([load estimate](#load-estimate-assumptions-the-brief-gives-no-numbers)).
+
+| | Ready in this design | Needs work |
+| --- | --- | --- |
+| **5 API instances** | Stateless; the lock lives in PostgreSQL, not in memory, so correctness holds across instances; ~8 busy DB connections | Nothing |
+| **Tens of instances** | Same correctness; contention depends on one dealership's load, not on the number of instances or dealerships | Each instance opens its own connection pool → PgBouncer. The idempotency cleanup job runs on every instance: safe (deletes are idempotent) but wasteful → one scheduled job |
+| **100,000 dealerships** | Every row carries `dealership_id` and no transaction spans two dealerships, so data splits cleanly | One PostgreSQL primary becomes the limit → shard by `dealership_id`; read replicas for `GET`; monthly partitions of `appointment`; cache master data |
+| **One very busy dealership** | `scheduler.lock.wait` shows it first | Finer locks, or filter candidates in SQL for hundreds of bays |
 
 ---
 

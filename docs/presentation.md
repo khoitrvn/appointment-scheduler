@@ -19,60 +19,24 @@ Scenario A · backend: REST API + PostgreSQL, .NET 10 · [README](../README.md) 
 
 ## 2. Design
 
-**Goal:** the simplest design that is provably correct, and how it grows. Details: [System Design Document](design/system-design.md) ([architecture](design/system-design.md#1-architecture) · [data flow](design/system-design.md#3-data-flow) · [build for the future](design/system-design.md#8-build-for-the-future))
+**Goal:** the simplest design that is provably correct, and how it grows.
 
-```mermaid
-flowchart LR
-  C["Client (mocked)"] --> API["Api"] --> APP["Application<br/>lock + idempotency"] --> DOM["Domain<br/>WorkshopSchedule, BestFit"]
-  INF["Infrastructure"] -. ports .-> APP
-  INF --> DB[("PostgreSQL")]
-```
-
-| Built | Why it helps |
-| --- | --- |
-| Clean Architecture + DDD, layers enforced by tests | Every booking rule sits in one pure aggregate: fast unit tests, rules readable by the business, the database can change without touching them |
-| SQL (PostgreSQL), not NoSQL | Skills and bay capabilities are relational; appointment, idempotency and outbox commit in **one** transaction; `EXCLUDE` blocks overlapping time ranges in the database itself |
-| Lock the dealership row, then decide | Two people booking the same slot are serialised, so the second sees the first: never "check then insert". Simple and always correct |
-| `EXCLUDE` constraints on bay, technician, vehicle | Safety net: even a bug in the code cannot store a double booking |
-| Idempotency-Key, Stripe-style (24 h, cleanup job) | A double click or network retry returns the same appointment; the key table stays small |
-| `AppointmentBooked` in an outbox, same transaction | No booking without its event, no event without its booking, no distributed transaction |
-| Traces, metrics by refusal reason and lock wait, no personal data | Answers "can customers book, why are they refused, where is it slow" in an incident |
-
-| Considered, not built | Why not now |
-| --- | --- |
-| Exclusion constraints as the only mechanism | They detect overlap but cannot choose a bay and technician or keep idempotency consistent; kept as the safety net |
-| Finer locks (per bay/technician) or optimistic retries | ≈10 bays and ~9 bookings/hour per dealership: contention is tiny. Switch when p95 lock wait > 100 ms |
-| Outbox relay to a broker | The brief has no consumer yet; the outbox already guarantees nothing is lost when one is added |
-| Per-dealership API keys, OAuth2 | Only the booking app calls the API; authentication is enough for the brief, authorization is the next security step |
-| k6 load test | Numbers below are estimates (Little's law); measure before tuning |
-
-**Scale** (sized for 20,000 dealerships ≈ 340 bookings/s at peak; growth target 100,000 ≈ 1,700/s)
-
-| | Ready in this design | Needs work |
-| --- | --- | --- |
-| **5 API instances** | Stateless; the lock lives in PostgreSQL, not in memory, so correctness holds across instances; ~8 busy DB connections | Nothing |
-| **Tens of instances** | Same correctness; contention depends on one dealership's load, not on the number of instances or dealerships | Each instance opens its own connection pool → PgBouncer. The idempotency cleanup job runs on every instance: safe (deletes are idempotent) but wasteful → one scheduled job |
-| **100,000 dealerships** | Every row carries `dealership_id` and no transaction spans two dealerships, so data splits cleanly | One PostgreSQL primary becomes the limit → shard by `dealership_id`; read replicas for `GET`; monthly partitions of `appointment`; cache master data |
-| **One very busy dealership** | `scheduler.lock.wait` shows it first | Finer locks, or filter candidates in SQL for hundreds of bays |
+- [Design at a glance](design/system-design.md#design-at-a-glance): what was built and why it helps, what was considered and deferred, how it scales from 5 instances to 100,000 dealerships
+- [Architecture](design/system-design.md#1-architecture) · [Data flow, with the lock](design/system-design.md#3-data-flow) · [Technology choices](design/system-design.md#4-technologies)
 
 ## 3. AI collaboration
 
-**Goal:** I directed the AI and verified it; it could not move the goalposts.
+**Goal:** I directed the AI and verified it; it could not move the goalposts. Full story: [README: AI Collaboration Narrative](../README.md#ai-collaboration-narrative)
 
-| I decided | The agent (Claude Code) did |
-| --- | --- |
-| Scope, assumptions, vocabulary | Domain research, drafts, options |
-| Concurrency design | Compared eight mechanisms |
-| Acceptance scenarios, approved before code | Implemented layer by layer |
-
-- [x] Gates it cannot change: locked scenarios and architecture tests, a hook that blocks a red build, CI on every push
-- [x] Corrected: over-designed scope · constraints as the main concurrency mechanism · a hardcoded "closed on Sunday" · an idempotency table tied to booking that kept keys forever
-
-Full story: [README: AI Collaboration Narrative](../README.md#ai-collaboration-narrative)
+- **Strategy:** anchor everything to the brief's three requirements; business analysis before technology; small steps I approve.
+- **Verification:** 35 scenarios approved before any code; the agent cannot edit them, the architecture tests or CI; real PostgreSQL for concurrency.
+- **Where I corrected it:** over-design · the concurrency mechanism · hidden assumptions · the idempotency table · test gaps.
 
 ## 4. Live demo
 
-**Goal:** R1–R3 on screen, clear refusals that save nothing, telemetry, concurrency proven by tests.
+**Goal:** show that every confirmed appointment is one the workshop can keep. Each step below is one approved acceptance scenario, run by hand; at the end all 35 run automatically, including the edge cases nobody can click.
+
+Build, run and test: [README](../README.md#build-run-and-test). Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
 
 **Before we book: the seeded workshop** (Riverside Motors, Europe/London)
 
@@ -91,25 +55,35 @@ flowchart LR
   EV -.-x|no EV_HV| T["Tom"]
 ```
 
-Build, run and test: [README](../README.md#build-run-and-test). `docker compose up --build -d` · Scalar http://localhost:8080/scalar (API key prefilled) · Aspire http://localhost:18888 · database view: `cat docs/demo.sql | docker compose exec -T postgres psql -U scheduler -d scheduler`
-
 Use a future Monday within 60 days and a new `Idempotency-Key` per booking unless stated. Ids: Periodic Service `…0001-000000000001`, EV Battery Check `…0001-000000000002`, customer `…0002-000000000001`, vehicle `…0003-000000000001`.
 
-| # | Do | Expect | Shows |
-| --- | --- | --- | --- |
-| 1 | `GET /health/ready` | 200 | One command runs everything |
-| 2 | Book EV Battery Check, Mon 09:00, key K1 | 201, **Bay 2 (EV) + Eva** | R1, R2, R3 |
-| 3 | `GET` the `Location` URL, run `demo.sql` | One row, in names | R3 stored |
-| 4 | Repeat step 2 with K1 | Same id, `Idempotent-Replayed: true` | Safe retry |
-| 5 | K1 with Periodic Service | 422 `IDEMPOTENCY_KEY_REUSED` | Key misuse caught |
-| 6 | Periodic Service, same vehicle, Mon 09:30 | 409 `VEHICLE_ALREADY_BOOKED` | A vehicle is never double-booked |
-| 7 | Periodic Service, Sat 12:00 | 422 `OUTSIDE_OPENING_HOURS` | The whole duration must fit |
-| 8 | Any request without `X-Api-Key` | 401 | Authentication |
-| 9 | Run `demo.sql` again | Still one row | Refusals save nothing |
-| 10 | Aspire Dashboard | Trace of step 2; `scheduler.bookings` by `reason` | Observability |
-| 11 | `dotnet test --project tests/Scheduler.AcceptanceTests` | 35 scenarios green | Ten customers race for one slot, exactly one wins |
+| # | What you should see | Do | Expect | Scenario |
+| --- | --- | --- | --- | --- |
+| 1 | The system finds the only pair able to do the job (R1, R2) | Book EV Battery Check, Mon 09:00, key K1 | 201, **Bay 2 (EV) + Eva** | S-1, S-4 |
+| 2 | It is really stored, with names (R3) | `GET` the `Location` URL, run `demo.sql` | One row | S-14 |
+| 3 | A retry never creates a second appointment | Repeat step 1 with K1 | Same id, `Idempotent-Replayed: true` | S-7 |
+| 4 | A misused key is caught | K1 with Periodic Service | 422 `IDEMPOTENCY_KEY_REUSED` | S-16 |
+| 5 | A car cannot be in two appointments at once | Periodic Service, same vehicle, Mon 09:30 | 409 `VEHICLE_ALREADY_BOOKED` | S-15 |
+| 6 | The whole service must fit, not just its start | Periodic Service (90 min), Sat 12:00, closes 13:00 | 422 `OUTSIDE_OPENING_HOURS` | S-8 |
+| 7 | Unknown callers are kept out | Any request without `X-Api-Key` | 401 | No API key |
+| 8 | A refusal leaves nothing behind | Run `demo.sql` again | Still one row | Refused bookings: "nothing is saved" |
+| 9 | We can see what happened | Aspire Dashboard | Trace of step 1; `scheduler.bookings` by `reason` | Telemetry integration test |
+| 10 | **All 35 scenarios, automated** | `dotnet test --project tests/Scheduler.AcceptanceTests --output Detailed` | 35 passed, listed by name | All |
 
 422 = can never succeed as sent · 409 = valid, but clashes with the schedule.
+
+**What the 35 scenarios cover** (plain-language Gherkin, approved before any code):
+
+| Feature | Scenarios | Edge cases |
+| --- | --- | --- |
+| [Book an appointment](../tests/Scheduler.AcceptanceTests/Features/01-book-an-appointment.feature) | 6 | Event emitted; back-to-back bookings may touch; look-up |
+| [Refused bookings](../tests/Scheduler.AcceptanceTests/Features/02-refused-bookings.feature) | 10 | Whole duration; a one-minute overlap; shift ends mid-service; every required skill; before opening, after closing |
+| [Invalid requests](../tests/Scheduler.AcceptanceTests/Features/03-invalid-requests.feature) | 8 | In the past; unknown service, customer, vehicle; vehicle of another dealership; missing or unknown API key |
+| [Best technician](../tests/Scheduler.AcceptanceTests/Features/04-choose-the-best-technician.feature) | 1 | BestFit fills free time exactly |
+| [Local time](../tests/Scheduler.AcceptanceTests/Features/05-local-time.feature) | 2 | Clocks go forward (DST) |
+| [Safe retries](../tests/Scheduler.AcceptanceTests/Features/06-safe-retries.feature) | 2 | Retry after the slot is full; key reused |
+| [Simultaneous bookings](../tests/Scheduler.AcceptanceTests/Features/07-simultaneous-bookings.feature) | 4 | Ten customers race for one slot; same car twice at once; same request at once; other dealerships never block |
+| [Opening days](../tests/Scheduler.AcceptanceTests/Features/08-opening-days.feature) | 2 | Closed days come only from configuration |
 
 ## 5. Challenges and learnings
 
