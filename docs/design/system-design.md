@@ -21,6 +21,8 @@ Contents: [Design at a glance](#design-at-a-glance) · [1 Architecture](#1-archi
 
 What was built and why it helps, what was considered and deferred, and how the design scales. Details in the numbered sections.
 
+> **Key assumption, which drives the whole design:** the Dealership is the unit of contention and of scale. A workshop is a building (~10 bays, rarely 20), so bookings per Dealership stay small; what grows is the number of Dealerships (20,000 today, 100,000 as the target). So: serialise bookings **inside** one Dealership, scale **across** Dealerships ([contention analysis](#contention-analysis-this-is-not-a-ticket-sale), assumption T0).
+
 | Built | Why it helps |
 | --- | --- |
 | Clean Architecture + DDD, layers enforced by tests | Every booking rule sits in one pure aggregate: fast unit tests, rules readable by the business, the database can change without touching them |
@@ -481,6 +483,7 @@ The brief asks to document assumptions where it is unclear.
 | A7 | When several pairs fit, the system picks one with BestFit; the user does not choose | Change the policy only |
 | A8 | Book exactly at DesiredStartTime; no alternative-slot search, no holds, no overbooking | Add a slot search API |
 | A9 | Master data (Dealership, bays, technicians, skills, shifts, service types, customers, vehicles) is seeded | Sync from the DMS through events |
+| T0 | **The Dealership is the unit of contention and of scale.** A workshop is a building: ~10 bays, rarely more than 20, and bays, technicians and vehicles are never shared between Dealerships. Bookings per Dealership stay small; growth means **more Dealerships**. This is why bookings are serialised per Dealership and the system scales across Dealerships | Finer locks per bay/technician (signal: p95 lock wait > 100 ms) |
 | T1 | One PostgreSQL primary carries the load for 20,000 Dealerships | Shard by `dealership_id` |
 | T2 | Clients generate one `Idempotency-Key` per booking intent and retry within 24 h | Rely on the vehicle-overlap rule only; longer retention |
 | T3 | Events are delivered at least once; consumers de-duplicate by event id | Broker with stronger guarantees |

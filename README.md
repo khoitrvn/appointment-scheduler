@@ -67,7 +67,7 @@ I used **Claude Code** as the implementing agent, from business analysis to the 
 
 **Where I corrected it.**
 - Over-design: cut cancel, reschedule, slot search and bay types to a documented out-of-scope list.
-- Concurrency: the agent proposed exclusion constraints as the main mechanism; from the business numbers (≈10 bays per dealership, no sharing across dealerships) I chose a lock per dealership and kept the constraints as a safety net.
+- Concurrency: the agent proposed exclusion constraints as the main mechanism. I made the dealership the unit of contention and of scale (a workshop is a building, ≈10 bays, nothing shared across dealerships; growth means more dealerships, not bigger ones), so I chose a lock per dealership and kept the constraints as a safety net.
 - Hidden assumptions: removed a hardcoded "closed on Sunday", a customer–vehicle ownership check that belongs to the DMS, and authorization the brief does not ask for.
 - Idempotency: the agent's table was tied to booking (foreign key to `appointment`) and kept keys forever. Reviewing it against Stripe's model, I made it generic (`operation`, `resource_id`), gave keys a 24 h expiry and added a batched cleanup job; the migration renames the table and keeps existing rows.
 - Test gaps: added one-minute overlaps, all required skills, same-vehicle races, cross-dealership independence and "nothing saved on refusal".
